@@ -245,6 +245,49 @@ describe('geo.lineFeature', function () {
         destroyMap();
       });
     });
+    it('_updatePointSearchInfo caching', function () {
+      var map, layer, line, info, data = testLines;
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'svg'});
+      line = layer.createFeature('line', {selectionAPI: true});
+      line.data(data)
+          .line(function (item) {
+            return item.coord;
+          })
+          .style({strokeWidth: 5, closed: true, uniformLine: true});
+      info = line._updatePointSearchInfo();
+      expect(line._updatePointSearchInfo()).toBe(info);
+      // by default, modifying the feature recomputes the record
+      line.modified();
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      line._geometryOnlyChangesWithData = true;
+      info = line._updatePointSearchInfo();
+      // styles that don't affect the search don't invalidate the cache
+      line.style('strokeColor', 'red');
+      line.modified();
+      expect(line._updatePointSearchInfo()).toBe(info);
+      // styles that do affect the search invalidate it
+      line.style('strokeWidth', 6);
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      info = line._updatePointSearchInfo();
+      line.style('closed', false);
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      info = line._updatePointSearchInfo();
+      // svg doesn't render stroke offsets, so they don't affect the search
+      line.style('strokeOffset', 0.5);
+      expect(line._updatePointSearchInfo()).toBe(info);
+      // changing data invalidates it
+      line.data(data.slice());
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      info = line._updatePointSearchInfo();
+      // function styles that affect the search are recomputed when modified
+      line.style('strokeWidth', function () { return 5; });
+      info = line._updatePointSearchInfo();
+      expect(line._updatePointSearchInfo()).toBe(info);
+      line.modified();
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      destroyMap();
+    });
     it('boxSearch', function () {
       var map, layer, line, idx;
       map = createMap();

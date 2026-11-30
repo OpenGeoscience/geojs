@@ -88,6 +88,7 @@ var lineFeature = function (arg) {
   var m_this = this,
       s_init = this._init,
       m_pointSearchTime = timestamp(),
+      m_pointSearchKey,
       m_pointSearchInfo;
 
   this.featureType = 'line';
@@ -102,6 +103,11 @@ var lineFeature = function (arg) {
   /* Renderers that don't draw the strokeOffset style set this to false so
    * that searches treat the offset as zero. */
   this._rendersStrokeOffset = true;
+  /* Features whose line geometry only changes when the data or the line,
+   * position, strokeWidth, strokeOffset, closed, or uniformLine styles are
+   * set can set this to true so that point search information is reused
+   * when the feature is otherwise modified. */
+  this._geometryOnlyChangesWithData = false;
 
   /**
    * Get/set line accessor.
@@ -189,14 +195,34 @@ var lineFeature = function (arg) {
    * `min` and `max` bounding box properties, and `max.r` is the largest
    * search distance used by the line.
    *
+   * The record is recomputed if the data, the feature, or the styles or
+   * coordinate systems it depends on are modified.  If
+   * `_geometryOnlyChangesWithData` is set, modifying the feature only
+   * recomputes it when one of the styles it depends on is a function.
+   *
    * @returns {object} The point search information record.
    */
   this._updatePointSearchInfo = function () {
-    if (m_pointSearchTime.timestamp() >= m_this.dataTime().timestamp() &&
-        m_pointSearchTime.timestamp() >= m_this.timestamp()) {
+    const key = {
+      line: m_this.style('line'),
+      position: m_this.style('position'),
+      strokeWidth: m_this.style('strokeWidth'),
+      strokeOffset: m_this._rendersStrokeOffset ? m_this.style('strokeOffset') : 0,
+      closed: m_this.style('closed'),
+      uniformLine: m_this.style('uniformLine'),
+      gcs: m_this.gcs(),
+      mapgcs: m_this.layer().map().gcs()
+    };
+    if (m_pointSearchKey &&
+        m_pointSearchTime.timestamp() >= m_this.dataTime().timestamp() &&
+        (m_pointSearchTime.timestamp() >= m_this.timestamp() ||
+         (m_this._geometryOnlyChangesWithData &&
+          Object.keys(key).every((k) => key[k] === m_pointSearchKey[k]) &&
+          !['strokeWidth', 'strokeOffset', 'closed', 'uniformLine'].some((k) => util.isFunction(key[k]))))) {
       return m_pointSearchInfo;
     }
     m_pointSearchTime.modified();
+    m_pointSearchKey = key;
     m_pointSearchInfo = [];
     let hasOffset = false;
     var data = m_this.data(),
