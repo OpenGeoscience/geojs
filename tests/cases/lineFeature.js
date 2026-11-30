@@ -568,6 +568,75 @@ describe('geo.lineFeature', function () {
       destroyMap();
       restoreWebglRenderer();
     });
+    it('style-only updates of uniform lines', function () {
+      var hover = 0, colorCalls = 0;
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      function makeLine() {
+        return layer.createFeature('line', {
+          line: function (item) {
+            return item.coord;
+          },
+          style: {
+            strokeWidth: function (d, i, line, idx) {
+              return idx === hover ? 4 : (d.width !== undefined ? d.width : 2);
+            },
+            strokeColor: function (d, i, line, idx) {
+              colorCalls += 1;
+              return idx === hover ? 'red' : 'black';
+            },
+            strokeOpacity: function (d, i, line, idx) {
+              return idx === hover ? 1 : 0.5;
+            },
+            uniformLine: function (line, idx) {
+              return idx !== 4;
+            },
+            closed: function (item) {
+              return item.closed;
+            }
+          }
+        }).data(testLines);
+      }
+      function buffers(feature) {
+        var geom = feature.actors()[0].mapper().geometryData(), result = {};
+        ['pos', 'flags', 'strokeWidth', 'strokeColor', 'strokeOpacity'].forEach(function (key) {
+          result[key] = Array.from(geom.sourceByName(key).data());
+        });
+        return result;
+      }
+      line = makeLine();
+      line._update();
+      hover = 3;
+      colorCalls = 0;
+      line.modified();
+      line._update();
+      /* the uniform lines only compute their color once, while the
+       * non-uniform line (index 4) computes it for each vertex. */
+      expect(colorCalls).toBe(7 + 4);
+      var fresh = makeLine();
+      fresh._update();
+      expect(buffers(line)).toEqual(buffers(fresh));
+      hover = 4;
+      line.modified();
+      line._update();
+      layer.deleteFeature(fresh);
+      fresh = makeLine();
+      fresh._update();
+      expect(buffers(line)).toEqual(buffers(fresh));
+      /* unchanged uniform lines aren't rewritten */
+      var widthBuf = line.actors()[0].mapper().geometryData().sourceByName('strokeWidth').data();
+      widthBuf[0] = 99;
+      line.modified();
+      line._update();
+      expect(widthBuf[0]).toBe(99);
+      /* but are if the geometry is rebuilt */
+      line.dataTime().modified();
+      line._update();
+      expect(widthBuf[0]).toBe(2);
+      destroyMap();
+      restoreWebglRenderer();
+    });
     it('style-only updates of lines with dropped segments', function () {
       var hover = 0, dropIdx = 1;
       mockWebglRenderer();
