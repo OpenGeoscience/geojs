@@ -355,7 +355,7 @@ var lineFeature = function (arg) {
         strokeWidthFunc = m_this.style.get('strokeWidth'),
         strokeOpacityFunc = m_this.style.get('strokeOpacity'),
         lineFunc = m_this.line(),
-        line, i, j, record, seg, rside, cross, len2, side;
+        line, i, j, record, seg, pad, rside, cross, len2, side;
 
     /**
      * Check if a line segment is visible.  This doesn't reference variables
@@ -379,6 +379,15 @@ var lineFeature = function (arg) {
         rightSign = m_pointSearchInfo.rightSign;
     for (i = 0; i < m_pointSearchInfo.length; i += 1) {
       record = m_pointSearchInfo[i];
+      // skip lines whose padded bounding box doesn't contain the point
+      if (!record.length) {
+        continue;
+      }
+      pad = record.max.r * scale;
+      if (pt.x < record.min.x - pad || pt.x > record.max.x + pad ||
+          pt.y < record.min.y - pad || pt.y > record.max.y + pad) {
+        continue;
+      }
       line = null;
       if (!hasOffset) {
         for (j = 0; j < record.length; j += 1) {
