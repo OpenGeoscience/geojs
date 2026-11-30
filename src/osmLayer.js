@@ -174,13 +174,6 @@ osmLayer.tileSources = {
     minLevel: 0,
     maxLevel: 16
   },
-  'nationalmap-satellite-topo': {
-    url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tile data from <a href="https://basemap.nationalmap.gov/">USGS</a>',
-    name:'National Map Satellite and Topo',
-    minLevel: 0,
-    maxLevel: 16
-  },
   'nationalmap-topo': {
     url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}',
     attribution: 'Tile data from <a href="https://basemap.nationalmap.gov/">USGS</a>',
