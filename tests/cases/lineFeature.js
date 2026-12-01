@@ -249,6 +249,22 @@ describe('geo.lineFeature', function () {
       line.style({strokeWidth: 1});
       result = line.polygonSearch([{x: 59, y: 19}, {x: 60, y: 21}, {x: 61, y: 19}], {partial: true});
       expect(result.index).toEqual([8]);
+      /* A line whose first vertex is inside the polygon but within the search
+       * distance of its edge is partial. */
+      line.data([[{x: 0, y: 0}, {x: 5, y: 0}]]).line(function (item) {
+        return item;
+      }).style({strokeWidth: 5, closed: false});
+      var p = line.featureGcsToDisplay({x: 0, y: 0});
+      var poly = [
+        map.displayToGcs({x: p.x - 3, y: p.y - 100}),
+        map.displayToGcs({x: p.x + 500, y: p.y - 100}),
+        map.displayToGcs({x: p.x + 500, y: p.y + 100}),
+        map.displayToGcs({x: p.x - 3, y: p.y + 100})];
+      result = line.polygonSearch(poly);
+      expect(result.index).toEqual([]);
+      result = line.polygonSearch(poly, {partial: true});
+      expect(result.index).toEqual([0]);
+      expect(result.extra[0].partial).toBe(true);
     });
 
     describe('rdpSimplifyData', function () {
