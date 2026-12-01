@@ -26,6 +26,8 @@ var svg_lineFeature = function (arg) {
   arg = arg || {};
   lineFeature.call(this, arg);
   object.call(this);
+  /* The svg renderer doesn't draw stroke offsets */
+  this._rendersStrokeOffset = false;
 
   /**
    * @private
