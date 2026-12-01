@@ -198,16 +198,17 @@ var webgl_polygonFeature = function (arg) {
           geometry[d3 + 2] = 0;  // c.z || 0;
         }
         geometry = {vertices: geometry, dimensions: 3, holes: []};
-        original = outer;
+        // copy the outer loop if holes are appended; concat per hole is quadratic
+        original = polygon.inner && polygon.inner.length ? outer.slice() : outer;
 
         if (polygon.inner) {
           polygon.inner.forEach(function (hole) {
             if (hole.length < 3) {
               return;
             }
-            original = original.concat(hole);
             geometry.holes.push(d3 / 3);
             for (i = 0; i < hole.length; i += 1, d3 += 3) {
+              original.push(hole[i]);
               c = posFunc ? posFunc(hole[i], i, item, itemIndex) : hole[i];
               geometry.vertices[d3] = c.x;
               geometry.vertices[d3 + 1] = c.y;
