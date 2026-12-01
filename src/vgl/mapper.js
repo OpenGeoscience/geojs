@@ -201,9 +201,15 @@ vgl.mapper = function (arg) {
    * @param {object[]|Float32Array} values The values to use for the source.
    *    If not specified, use the source's own buffer.
    * @param {vgl.renderState} renderState
+   * @param {Array.<number[]>} [ranges] If specified, a list of `[start, end)`
+   *    ranges in vertices of the parts of the buffer to update, in increasing
+   *    order.  Adjacent ranges are combined.  If there are more than
+   *    `vgl.mapper.maxUpdateRanges` ranges, a single range from the start of
+   *    the first to the end of the last range is used.  If not specified, the
+   *    entire buffer is updated.
    * @returns {boolean} true if there was a context to update.
    */
-  this.updateSourceBuffer = function (sourceName, values, renderState) {
+  this.updateSourceBuffer = function (sourceName, values, renderState, ranges) {
     if (renderState) {
       m_context = renderState.m_context;
     }
@@ -220,16 +226,42 @@ vgl.mapper = function (arg) {
     if (bufferIndex < 0 || bufferIndex >= m_buffers.length) {
       return false;
     }
+    var src = m_geomData.source(i);
     if (!values) {
-      values = m_geomData.source(i).dataToFloat32Array();
+      values = src.dataToFloat32Array();
+    }
+    if (!(values instanceof Float32Array)) {
+      values = new Float32Array(values);
     }
     m_context.bindBuffer(vgl.GL.ARRAY_BUFFER, m_buffers[bufferIndex]);
-    if (values instanceof Float32Array) {
+    if (!ranges) {
       m_context.bufferSubData(vgl.GL.ARRAY_BUFFER, 0, values);
-    } else {
-      m_context.bufferSubData(vgl.GL.ARRAY_BUFFER, 0,
-                              new Float32Array(values));
+      return true;
     }
+    var components = src.attributeNumberOfComponents(src.keys()[0]),
+        merged = [];
+    ranges.forEach(function (range) {
+      if (range[1] <= range[0]) {
+        return;
+      }
+      if (merged.length && merged[merged.length - 1][1] >= range[0]) {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], range[1]);
+      } else {
+        merged.push([range[0], range[1]]);
+      }
+    });
+    if (merged.length > vgl.mapper.maxUpdateRanges) {
+      merged = [[merged[0][0], merged[merged.length - 1][1]]];
+    }
+    merged.forEach(function (range) {
+      var start = range[0] * components,
+          end = Math.min(range[1] * components, values.length);
+      if (end > start) {
+        m_context.bufferSubData(
+          vgl.GL.ARRAY_BUFFER, start * values.BYTES_PER_ELEMENT,
+          values.subarray(start, end));
+      }
+    });
     return true;
   };
 
@@ -340,3 +372,10 @@ vgl.mapper = function (arg) {
 };
 
 inherit(vgl.mapper, vgl.boundingObject);
+
+/**
+ * The maximum number of separate ranges updated by
+ * `vgl.mapper.updateSourceBuffer`.  More ranges than this are combined into a
+ * single range.
+ */
+vgl.mapper.maxUpdateRanges = 32;

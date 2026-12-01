@@ -1,6 +1,136 @@
 # GeoJS Change Log
 
 
+## Version 1.21.4
+
+### Bug Fixes
+
+- Include stroke offset in the line point search distance ([#1517](../../pull/1517))
+
+
+## Version 1.21.3
+
+### Bug Fixes
+
+- Fix style-only updates of webgl lines with uniformLine 'drop' ([#1516](../../pull/1516))
+
+
+## Version 1.21.2
+
+### Bug Fixes
+
+- Fix a typo in the line polygonSearch partial check ([#1515](../../pull/1515))
+
+
+## Version 1.21.1
+
+### Bug Fixes
+
+- Remove retired USGS ImageryTopo tile source ([#1513](../../pull/1513))
+
+
+## Version 1.21.0
+
+### Features
+
+- Add multiline text and searching to the text feature ([#1510](../../pull/1510))
+
+### Bug Fixes
+
+- Fire mouse events on mouse movement ([#1511](../../pull/1511))
+
+
+## Version 1.20.0
+
+### Features
+
+- Translate fixed-size annotation shapes instead of resizing them ([#1497](../../pull/1497))
+
+
+## Version 1.19.2
+
+### Bug Fixes
+
+- Ignore z coordinates on gl line features ([#1488](../../pull/1488))
+
+
+## Version 1.19.1
+
+### Bug Fixes
+
+- Fix the webgl renderer call on context restored ([#1476](../../pull/1476))
+
+
+## Version 1.19.0
+
+### Features
+
+- Switch to jQuery 4 ([#1467](../../pull/1467))
+
+
+## Version 1.18.4
+
+### Bug Fixes
+
+- Add a guard if a vgl geometry asks for indices before it is set ([#1458](../../pull/1458))
+
+
+## Version 1.18.3
+
+### Bug Fixes
+
+- Fix passing styles from isolines to lines ([#1452](../../pull/1452))
+
+
+## Version 1.18.2
+
+### Performance Improvements
+
+- Allow cutting annotations by polygon or line ([#1442](../../pull/1442))
+
+
+## Version 1.18.1
+
+### Bug Fixes
+
+- Allow patterns to pass through the geojsonReader ([#1440](../../pull/1440))
+
+
+## Version 1.18.0
+
+### Features
+
+- Add patterns to polygons ([#1439](../../pull/1439))
+
+
+## Version 1.17.2
+
+### Bug Fixes
+
+- Fix builds to support older browsers ([#1436](../../pull/1436))
+
+
+## Version 1.17.1
+
+### Bug Fixes
+
+- Fix builds to support older browsers ([#1435](../../pull/1435))
+
+
+## Version 1.17.0
+
+### Features
+
+- Add the ability to cut polygonal annotations with a line ([#1434](../../pull/1434))
+
+
+## Version 1.16.2
+
+### Bug Fixes
+
+- Check for partial polygon stroke intersections ([#1433](../../pull/1433))
+
+
 ## Version 1.16.1
 
 ### Bug Fixes

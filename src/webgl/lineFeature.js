@@ -158,7 +158,9 @@ var webgl_lineFeature = function (arg) {
         geom = m_mapper.geometryData(),
         closedFunc = m_this.style.get('closed'), closedVal, closed,
         updateFlags = true,
-        duplicates, dupRecord, dupIdx, dup;
+        styleCache, sc5,
+        uWidth, uColor, uOpacity,
+        duplicates, dupRecord, dupIdx, dup, ranges;
 
     closedVal = util.isFunction(m_this.style('closed')) ? undefined : (closedFunc() || false);
     lineCapVal = util.isFunction(m_this.style('lineCap')) ? undefined : flagsLineCap[lineCapFunc() || 'butt'];
@@ -256,6 +258,9 @@ var webgl_lineFeature = function (arg) {
         numSegments: numSegments,
         closed: closed,
         lineItemList: lineItemList,
+        /* For uniform lines, the width, color (r, g, b), and opacity last
+         * written to the buffers.  The width is NaN for other lines. */
+        styleCache: new Float64Array(data.length * 5),
         /* For lines with zero-length segments, an object with `j`, a list of
          * the vertex indices that end those segments, and `drop`, whether
          * those segments were dropped from the buffers. */
@@ -276,7 +281,11 @@ var webgl_lineFeature = function (arg) {
       );
     }
 
+    styleCache = m_geometry.styleCache;
     duplicates = m_geometry.duplicates;
+    /* When only updating style, track which vertices were changed so only
+     * those parts of the buffers are updated. */
+    ranges = onlyStyle ? [] : null;
     flagsBuf = util.getGeomBuffer(geom, 'flags', len);
     strokeWidthBuf = util.getGeomBuffer(geom, 'strokeWidth', len);
     strokeColorBuf = util.getGeomBuffer(geom, 'strokeColor', len * 3);
@@ -294,6 +303,35 @@ var webgl_lineFeature = function (arg) {
       firstPosIdx3 = posIdx3;
       maxj = lineItem.length + (closedVal === 2 ? 1 : 0);
       skipped = 0;
+      if (uniform) {
+        /* Uniform lines use the style of their first vertex.  If only the
+         * style is being updated and it is unchanged for this line, skip
+         * it. */
+        lineItemData = lineItem[0];
+        uWidth = strokeWidthVal === undefined ? strokeWidthFunc(lineItemData, 0, d, i) : strokeWidthVal;
+        uColor = strokeColorVal === undefined ? strokeColorFunc(lineItemData, 0, d, i) : strokeColorVal;
+        uOpacity = strokeOpacityVal === undefined ? strokeOpacityFunc(lineItemData, 0, d, i) : strokeOpacityVal;
+        sc5 = i * 5;
+        if (onlyStyle && !updateFlags &&
+            styleCache[sc5] === uWidth && styleCache[sc5 + 1] === uColor.r &&
+            styleCache[sc5 + 2] === uColor.g && styleCache[sc5 + 3] === uColor.b &&
+            styleCache[sc5 + 4] === uOpacity) {
+          posIdx3 += lineItem.length * 3;
+          dest += (maxj - 1) * orderLen;
+          dest3 += (maxj - 1) * orderLen * 3;
+          continue;
+        }
+        styleCache[sc5] = uWidth;
+        styleCache[sc5 + 1] = uColor.r;
+        styleCache[sc5 + 2] = uColor.g;
+        styleCache[sc5 + 3] = uColor.b;
+        styleCache[sc5 + 4] = uOpacity;
+      } else {
+        styleCache[i * 5] = NaN;
+      }
+      if (ranges) {
+        ranges.push([dest, dest + (maxj - 1) * orderLen]);
+      }
       dupRecord = duplicates[i];
       dupIdx = 0;
       for (j = 0; j < maxj; j += 1, posIdx3 += 3) {
@@ -318,8 +356,12 @@ var webgl_lineFeature = function (arg) {
             (j !== lidx ? firstPosIdx3 + 3 : firstPosIdx3 + 6 - closedVal * 3) :
             posIdx3);
         }
-        if (uniform && j > 0) {
-          if (j === 1) {
+        if (uniform) {
+          if (!j) {
+            v.strokeWidth = uWidth;
+            v.strokeColor = uColor;
+            v.strokeOpacity = uOpacity;
+          } else if (j === 1) {
             v.strokeWidth = vert[0].strokeWidth;
             v.strokeColor = vert[0].strokeColor;
             v.strokeOpacity = vert[0].strokeOpacity;
@@ -429,12 +471,14 @@ var webgl_lineFeature = function (arg) {
       geom.boundsDirty(true);
       m_mapper.boundsDirtyTimestamp().modified();
     } else {
-      if (updateFlags) {
-        m_mapper.updateSourceBuffer('flags');
+      if (ranges.length) {
+        if (updateFlags) {
+          m_mapper.updateSourceBuffer('flags', undefined, undefined, ranges);
+        }
+        m_mapper.updateSourceBuffer('strokeWidth', undefined, undefined, ranges);
+        m_mapper.updateSourceBuffer('strokeOpacity', undefined, undefined, ranges);
+        m_mapper.updateSourceBuffer('strokeColor', undefined, undefined, ranges);
       }
-      m_mapper.updateSourceBuffer('strokeWidth');
-      m_mapper.updateSourceBuffer('strokeOpacity');
-      m_mapper.updateSourceBuffer('strokeColor');
     }
   }
 

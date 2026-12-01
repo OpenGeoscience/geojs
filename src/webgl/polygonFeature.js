@@ -150,7 +150,7 @@ var webgl_polygonFeature = function (arg) {
         numPts = 0,
         geom,
         color, opacity, fill, d, d3, vertices, i, j, k, n,
-        record, item, itemIndex, original;
+        record, item, itemIndex, original, ranges;
 
     fillColorFunc = m_this.style.get('fillColor');
     fillColorVal = util.isFunction(m_this.style('fillColor')) ? undefined : fillColorFunc();
@@ -198,16 +198,17 @@ var webgl_polygonFeature = function (arg) {
           geometry[d3 + 2] = 0;  // c.z || 0;
         }
         geometry = {vertices: geometry, dimensions: 3, holes: []};
-        original = outer;
+        // copy the outer loop if holes are appended; concat per hole is quadratic
+        original = polygon.inner && polygon.inner.length ? outer.slice() : outer;
 
         if (polygon.inner) {
           polygon.inner.forEach(function (hole) {
             if (hole.length < 3) {
               return;
             }
-            original = original.concat(hole);
             geometry.holes.push(d3 / 3);
             for (i = 0; i < hole.length; i += 1, d3 += 3) {
+              original.push(hole[i]);
               c = posFunc ? posFunc(hole[i], i, item, itemIndex) : hole[i];
               geometry.vertices[d3] = c.x;
               geometry.vertices[d3 + 1] = c.y;
@@ -251,6 +252,9 @@ var webgl_polygonFeature = function (arg) {
       items = m_geometry.items;
       numPts = m_geometry.numPts;
     }
+    /* When only updating style, track which vertices were changed so only
+     * those parts of the buffers are updated. */
+    ranges = onlyStyle ? [] : null;
     fillColor = util.getGeomBuffer(geom, 'fillColor', numPts * 3);
     fillOpacity = util.getGeomBuffer(geom, 'fillOpacity', numPts);
     d = d3 = 0;
@@ -297,6 +301,9 @@ var webgl_polygonFeature = function (arg) {
         d += n;
         d3 += n * 3;
         continue;
+      }
+      if (ranges) {
+        ranges.push([d, d + n]);
       }
       for (i = 0; i < n; i += 1, d += 1, d3 += 3) {
         if (onlyStyle && uniform) {
@@ -353,13 +360,15 @@ var webgl_polygonFeature = function (arg) {
       geom.boundsDirty(true);
       m_mapper.boundsDirtyTimestamp().modified();
     } else {
-      m_mapper.updateSourceBuffer('fillOpacity');
-      m_mapper.updateSourceBuffer('fillColor');
-      if (m_this._hasPatterns) {
-        m_mapper.updateSourceBuffer('patternFillColor');
-        m_mapper.updateSourceBuffer('patternStrokeColor');
-        m_mapper.updateSourceBuffer('patternSymbolProps');
-        m_mapper.updateSourceBuffer('patternPositionProps');
+      if (ranges.length) {
+        m_mapper.updateSourceBuffer('fillOpacity', undefined, undefined, ranges);
+        m_mapper.updateSourceBuffer('fillColor', undefined, undefined, ranges);
+        if (m_this._hasPatterns) {
+          m_mapper.updateSourceBuffer('patternFillColor', undefined, undefined, ranges);
+          m_mapper.updateSourceBuffer('patternStrokeColor', undefined, undefined, ranges);
+          m_mapper.updateSourceBuffer('patternSymbolProps', undefined, undefined, ranges);
+          m_mapper.updateSourceBuffer('patternPositionProps', undefined, undefined, ranges);
+        }
       }
     }
   }

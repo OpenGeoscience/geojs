@@ -514,6 +514,7 @@ var polygonFeature = function (arg) {
         visible: m_this.visible(undefined, true),
         dynamicDraw: true
       });
+      m_lineFeature._geometryOnlyChangesWithData = true;
       m_this.dependentFeatures([m_lineFeature]);
     }
     var polyStyle = m_this.style(),

@@ -245,6 +245,49 @@ describe('geo.lineFeature', function () {
         destroyMap();
       });
     });
+    it('_updatePointSearchInfo caching', function () {
+      var map, layer, line, info, data = testLines;
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'svg'});
+      line = layer.createFeature('line', {selectionAPI: true});
+      line.data(data)
+          .line(function (item) {
+            return item.coord;
+          })
+          .style({strokeWidth: 5, closed: true, uniformLine: true});
+      info = line._updatePointSearchInfo();
+      expect(line._updatePointSearchInfo()).toBe(info);
+      // by default, modifying the feature recomputes the record
+      line.modified();
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      line._geometryOnlyChangesWithData = true;
+      info = line._updatePointSearchInfo();
+      // styles that don't affect the search don't invalidate the cache
+      line.style('strokeColor', 'red');
+      line.modified();
+      expect(line._updatePointSearchInfo()).toBe(info);
+      // styles that do affect the search invalidate it
+      line.style('strokeWidth', 6);
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      info = line._updatePointSearchInfo();
+      line.style('closed', false);
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      info = line._updatePointSearchInfo();
+      // svg doesn't render stroke offsets, so they don't affect the search
+      line.style('strokeOffset', 0.5);
+      expect(line._updatePointSearchInfo()).toBe(info);
+      // changing data invalidates it
+      line.data(data.slice());
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      info = line._updatePointSearchInfo();
+      // function styles that affect the search are recomputed when modified
+      line.style('strokeWidth', function () { return 5; });
+      info = line._updatePointSearchInfo();
+      expect(line._updatePointSearchInfo()).toBe(info);
+      line.modified();
+      expect(line._updatePointSearchInfo()).not.toBe(info);
+      destroyMap();
+    });
     it('boxSearch', function () {
       var map, layer, line, idx;
       map = createMap();
@@ -522,6 +565,150 @@ describe('geo.lineFeature', function () {
       expect(line.actors().length).toBe(0);
       line.data(testLines);
       map.draw();
+      destroyMap();
+      restoreWebglRenderer();
+    });
+    it('style-only updates of uniform lines', function () {
+      var hover = 0, colorCalls = 0;
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      function makeLine() {
+        return layer.createFeature('line', {
+          line: function (item) {
+            return item.coord;
+          },
+          style: {
+            strokeWidth: function (d, i, line, idx) {
+              return idx === hover ? 4 : (d.width !== undefined ? d.width : 2);
+            },
+            strokeColor: function (d, i, line, idx) {
+              colorCalls += 1;
+              return idx === hover ? 'red' : 'black';
+            },
+            strokeOpacity: function (d, i, line, idx) {
+              return idx === hover ? 1 : 0.5;
+            },
+            uniformLine: function (line, idx) {
+              return idx !== 4;
+            },
+            closed: function (item) {
+              return item.closed;
+            }
+          }
+        }).data(testLines);
+      }
+      function buffers(feature) {
+        var geom = feature.actors()[0].mapper().geometryData(), result = {};
+        ['pos', 'flags', 'strokeWidth', 'strokeColor', 'strokeOpacity'].forEach(function (key) {
+          result[key] = Array.from(geom.sourceByName(key).data());
+        });
+        return result;
+      }
+      line = makeLine();
+      line._update();
+      hover = 3;
+      colorCalls = 0;
+      line.modified();
+      line._update();
+      /* the uniform lines only compute their color once, while the
+       * non-uniform line (index 4) computes it for each vertex. */
+      expect(colorCalls).toBe(7 + 4);
+      var fresh = makeLine();
+      fresh._update();
+      expect(buffers(line)).toEqual(buffers(fresh));
+      hover = 4;
+      line.modified();
+      line._update();
+      layer.deleteFeature(fresh);
+      fresh = makeLine();
+      fresh._update();
+      expect(buffers(line)).toEqual(buffers(fresh));
+      /* unchanged uniform lines aren't rewritten */
+      var widthBuf = line.actors()[0].mapper().geometryData().sourceByName('strokeWidth').data();
+      widthBuf[0] = 99;
+      line.modified();
+      line._update();
+      expect(widthBuf[0]).toBe(99);
+      /* but are if the geometry is rebuilt */
+      line.dataTime().modified();
+      line._update();
+      expect(widthBuf[0]).toBe(2);
+      destroyMap();
+      restoreWebglRenderer();
+    });
+    it('style-only updates only upload changed vertices', function () {
+      var hover = -1;
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      line = layer.createFeature('line', {
+        line: function (item) {
+          return item.coord;
+        },
+        style: {
+          strokeColor: function (d, i, line, idx) {
+            return idx === hover ? 'red' : 'black';
+          },
+          uniformLine: true,
+          closed: function (item) {
+            return item.closed;
+          }
+        }
+      }).data(testLines);
+      line._update();
+      layer.renderer()._renderFrame();
+      var ctx = layer.renderer()._glContext(),
+          spy = sinon.spy(ctx, 'bufferSubData'),
+          geom = line.actors()[0].mapper().geometryData();
+      /* Each call is [buffer name, start vertex, vertex count].  The lines
+       * start at vertices 0, 6, 24, 36, 54, 72, (none), 78, and 102. */
+      function uploads() {
+        var names = ['strokeWidth', 'strokeOpacity', 'strokeColor'],
+            components = [1, 1, 3];
+        var result = spy.args.map(function (args, idx) {
+          var name = names[Math.floor(idx / (spy.args.length / 3))],
+              comp = components[names.indexOf(name)],
+              data = geom.sourceByName(name).data(),
+              start = args[1] / 4;
+          expect(Array.from(args[2])).toEqual(Array.from(data.subarray(start, start + args[2].length)));
+          return [name, start / comp, args[2].length / comp];
+        });
+        spy.resetHistory();
+        return result;
+      }
+      hover = 3;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 36, 18], ['strokeOpacity', 36, 18], ['strokeColor', 36, 18]]);
+      hover = 7;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 36, 18], ['strokeWidth', 78, 24],
+        ['strokeOpacity', 36, 18], ['strokeOpacity', 78, 24],
+        ['strokeColor', 36, 18], ['strokeColor', 78, 24]]);
+      // adjacent lines are combined
+      hover = 8;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 78, 36], ['strokeOpacity', 78, 36], ['strokeColor', 78, 36]]);
+      // too many ranges are combined into one
+      var maxRanges = vgl.mapper.maxUpdateRanges;
+      vgl.mapper.maxUpdateRanges = 1;
+      hover = 1;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 6, 108], ['strokeOpacity', 6, 108], ['strokeColor', 6, 108]]);
+      vgl.mapper.maxUpdateRanges = maxRanges;
+      // no changes, no uploads
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([]);
+      spy.restore();
       destroyMap();
       restoreWebglRenderer();
     });
