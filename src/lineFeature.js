@@ -99,6 +99,9 @@ var lineFeature = function (arg) {
     strokeOpacity: true,
     strokeWidth: true
   };
+  /* Renderers that don't draw the strokeOffset style set this to false so
+   * that searches treat the offset as zero. */
+  this._rendersStrokeOffset = true;
 
   /**
    * Get/set line accessor.
@@ -142,12 +145,49 @@ var lineFeature = function (arg) {
   };
 
   /**
+   * Compute the point search information for a single line segment.
+   *
+   * @param {geo.geoPosition} u The position of one end of the segment in map
+   *    gcs coordinates.
+   * @param {geo.geoPosition} v The position of the other end of the segment in
+   *    map gcs coordinates.
+   * @param {object} uv Search distances for the `u` vertex.  This has `r`, the
+   *    distance in pixels for a centered stroke, and, if the stroke is offset,
+   *    `rr` and `rl`, the distances to the right and left of the direction of
+   *    travel.
+   * @param {object} vv Search distances for the `v` vertex.
+   * @param {number} ui The index of the `u` vertex within the line.
+   * @param {number} vi The index of the `v` vertex within the line.
+   * @param {boolean} reversed If falsy, the direction of travel is from `v` to
+   *    `u`; if truthy, it is from `u` to `v`.
+   * @returns {object} The segment search information with `u`, `v`, `r`,
+   *    `r2`, `i`, and `j`.  If either vertex is offset, this also has `rr` and
+   *    `rl`, the search distances to the right and left of the direction from
+   *    `v` to `u`.
+   */
+  function segmentSearchInfo(u, v, uv, vv, ui, vi, reversed) {
+    const r = uv.r > vv.r ? uv.r : vv.r;
+    const result = {u: u, v: v, r: r, r2: r * r, i: ui, j: vi};
+    if (uv.rr !== undefined || vv.rr !== undefined) {
+      const rr = Math.max(uv.rr === undefined ? uv.r : uv.rr, vv.rr === undefined ? vv.r : vv.rr);
+      const rl = Math.max(uv.rl === undefined ? uv.r : uv.rl, vv.rl === undefined ? vv.r : vv.rl);
+      result.rr = reversed ? rl : rr;
+      result.rl = reversed ? rr : rl;
+    }
+    return result;
+  }
+
+  /**
    * Cache information needed for point searches.  The point search
    * information record is an array with one entry per line, each entry of
    * which is an array with one entry per line segment.  These each contain
    * an object with the end coordinates (`u`, `v`) of the segment in map gcs
-   * coordinates and the square of the maximum half-width that needs to be
-   * considered for the line (`r2`).
+   * coordinates, the maximum distance in pixels from the line that needs to
+   * be considered for a centered stroke (`r`) and its square (`r2`).  If the
+   * stroke is offset, the entry also has the distances to the right (`rr`)
+   * and left (`rl`) of the direction from `v` to `u`.  Each line's array has
+   * `min` and `max` bounding box properties, and `max.r` is the largest
+   * search distance used by the line.
    *
    * @returns {object} The point search information record.
    */
@@ -158,10 +198,13 @@ var lineFeature = function (arg) {
     }
     m_pointSearchTime.modified();
     m_pointSearchInfo = [];
+    let hasOffset = false;
     var data = m_this.data(),
         line = m_this.line(),
         widthFunc = m_this.style.get('strokeWidth'),
         widthVal = util.isFunction(m_this.style('strokeWidth')) ? undefined : widthFunc(),
+        offsetFunc = m_this.style.get('strokeOffset'),
+        offsetVal = !m_this._rendersStrokeOffset ? 0 : (util.isFunction(m_this.style('strokeOffset')) ? undefined : offsetFunc()),
         posFunc = m_this.position(),
         closedFunc = m_this.style.get('closed'),
         closedVal = util.isFunction(m_this.style('closed')) ? undefined : closedFunc(),
@@ -174,7 +217,7 @@ var lineFeature = function (arg) {
     for (let index = 0; index < data.length; index += 1) {
       const d = data[index];
       const closed = closedVal === undefined ? closedFunc(d, index) : closedVal;
-      let last, lasti, lastr, lastr2, first, min, max, width;
+      let last, lasti, lastv, first, min, max, width, offset, v;
       const record = [];
       const uniform = uniformVal === undefined ? uniformFunc(d, index) : uniformVal;
 
@@ -195,27 +238,54 @@ var lineFeature = function (arg) {
         if (p.y > max.y) { max.y = p.y; }
         if (!uniform || !j) {
           width = widthVal === undefined ? widthFunc(current, j, d, index) : widthVal;
+          offset = offsetVal === undefined ? offsetFunc(current, j, d, index) : offsetVal;
+          offset = Math.max(-1, Math.min(1, offset || 0));
+          /* r is the search distance for a centered stroke.  An offset stroke
+           * extends (1 + offset) * width / 2 to the right of the direction of
+           * travel and (1 - offset) * width / 2 to the left, so rr and rl are
+           * the search distances on each side. */
+          v = {r: Math.ceil(width / 2) + 2};
+          if (offset) {
+            hasOffset = true;
+            v.rr = Math.ceil(width * (1 + offset) / 2) + 2;
+            v.rl = Math.ceil(width * (1 - offset) / 2) + 2;
+          }
+          const vr = Math.max(v.r, v.rr || 0, v.rl || 0);
+          if (max.r === undefined || vr > max.r) { max.r = vr; }
         }
-        const r = Math.ceil(width / 2) + 2;
-        if (max.r === undefined || r > max.r) { max.r = r; }
-        const r2 = r * r;
         if (last) {
-          record.push({u: p, v: last, r: lastr > r ? lastr : r, r2: lastr2 > r2 ? lastr2 : r2, i: j, j: lasti});
+          record.push(segmentSearchInfo(p, last, v, lastv, j, lasti, false));
         }
         last = p;
         lasti = j;
-        lastr = r;
-        lastr2 = r2;
+        lastv = v;
         if (!first && closed) {
-          first = {p: p, r: r, r2: r2, i: j};
+          first = {p: p, v: v, i: j};
         }
       }
       if (closed && first && (last.x !== first.p.x || last.y !== first.p.y)) {
-        record.push({u: last, v: first.p, r: lastr > first.r ? lastr : first.r, r2: lastr2 > first.r2 ? lastr2 : first.r2, i: lasti, j: first.i});
+        record.push(segmentSearchInfo(last, first.p, lastv, first.v, lasti, first.i, true));
       }
       record.min = min;
       record.max = max;
       m_pointSearchInfo.push(record);
+    }
+    m_pointSearchInfo.hasOffset = hasOffset;
+    if (hasOffset) {
+      /* Determine if the map gcs is mirrored compared to the display.  If not
+       * mirrored (y is up in the map gcs), a positive cross product of the
+       * direction of travel and the vector to a point means the point is to
+       * the left of the line.  rightSign times the cross product is positive
+       * when the point is to the right of the line.  If the orientation can't
+       * be determined (for instance, if the map has no size), assume y is
+       * up. */
+      const map = m_this.layer().map(),
+          scale = map.unitsPerPixel(map.zoom()),
+          c = map.center(undefined, null),
+          d0 = map.gcsToDisplay(c, null),
+          dx = map.gcsToDisplay({x: c.x + scale, y: c.y}, null),
+          dy = map.gcsToDisplay({x: c.x, y: c.y + scale}, null);
+      m_pointSearchInfo.rightSign = (dx.x - d0.x) * (dy.y - d0.y) - (dx.y - d0.y) * (dy.x - d0.x) > 0 ? 1 : -1;
     }
     return m_pointSearchInfo;
   };
@@ -225,10 +295,13 @@ var lineFeature = function (arg) {
    * slow implementation with runtime order of the number of vertices.  A point
    * is considered on a line segment if it is close to the line or either end
    * point.  Closeness is based on the maximum width of the line segment, and
-   * is `ceil(maxwidth / 2) + 2` pixels.  This means that corner extensions
-   * due to mitering may be outside of the selection area and that variable-
-   * width lines will have a greater selection region than their visual size at
-   * the narrow end.
+   * is `ceil(maxwidth / 2) + 2` pixels.  If the stroke is offset, this is
+   * `ceil(maxwidth * (1 + offset) / 2) + 2` pixels on the right of the
+   * direction of travel and `ceil(maxwidth * (1 - offset) / 2) + 2` pixels on
+   * the left, using the maximum of each side for the ends of the segment.
+   * This means that corner extensions due to mitering may be outside of the
+   * selection area and that variable-width lines will have a greater
+   * selection region than their visual size at the narrow end.
    *
    * @param {geo.geoPosition} p point to search for.
    * @param {string|geo.transform|null} [gcs] Input gcs.  `undefined` to use
@@ -256,18 +329,64 @@ var lineFeature = function (arg) {
         strokeWidthFunc = m_this.style.get('strokeWidth'),
         strokeOpacityFunc = m_this.style.get('strokeOpacity'),
         lineFunc = m_this.line(),
-        line, i, j, record;
+        line, i, j, record, seg, rside, cross, len2, side;
 
+    /**
+     * Check if a line segment is visible.  This doesn't reference variables
+     * used in the search loops so that they aren't captured by a closure,
+     * which would slow down the loops.
+     *
+     * @param {object} seg The segment search information.
+     * @param {object[]} line The line's vertices.
+     * @param {object} d The line's data element.
+     * @param {number} i The line index.
+     * @returns {boolean} True if the segment is visible.
+     */
+    function segmentVisible(seg, line, d, i) {
+      return (strokeOpacityFunc(line[seg.i], seg.i, d, i) > 0 || strokeOpacityFunc(line[seg.j], seg.j, d, i) > 0) &&
+        (strokeWidthFunc(line[seg.i], seg.i, d, i) > 0 || strokeWidthFunc(line[seg.j], seg.j, d, i) > 0);
+    }
+
+    /* If no line has a stroke offset, use a simpler loop that doesn't check
+     * which side of the line the point is on. */
+    const hasOffset = m_pointSearchInfo.hasOffset,
+        rightSign = m_pointSearchInfo.rightSign;
     for (i = 0; i < m_pointSearchInfo.length; i += 1) {
       record = m_pointSearchInfo[i];
       line = null;
+      if (!hasOffset) {
+        for (j = 0; j < record.length; j += 1) {
+          if (util.distance2dToLineSquared(pt, record[j].u, record[j].v) <= record[j].r2 * scale2) {
+            if (!line) {
+              line = lineFunc(data[i], i);
+            }
+            if (segmentVisible(record[j], line, data[i], i)) {
+              found.push(data[i]);
+              indices.push(i);
+              extra[i] = j;
+              break;
+            }
+          }
+        }
+        continue;
+      }
       for (j = 0; j < record.length; j += 1) {
-        if (util.distance2dToLineSquared(pt, record[j].u, record[j].v) <= record[j].r2 * scale2) {
+        seg = record[j];
+        if (seg.rr === undefined) {
+          rside = seg.r;
+        } else {
+          /* For offset strokes, the search distance depends on which side
+           * of the line the point is on. */
+          len2 = (seg.u.x - seg.v.x) ** 2 + (seg.u.y - seg.v.y) ** 2;
+          cross = (seg.u.x - seg.v.x) * (pt.y - seg.v.y) - (seg.u.y - seg.v.y) * (pt.x - seg.v.x);
+          side = cross * rightSign;
+          rside = !len2 ? seg.r : (side > 0 ? seg.rr : (side < 0 ? seg.rl : Math.min(seg.rr, seg.rl)));
+        }
+        if (util.distance2dToLineSquared(pt, seg.u, seg.v) <= rside * rside * scale2) {
           if (!line) {
             line = lineFunc(data[i], i);
           }
-          if ((strokeOpacityFunc(line[record[j].i], record[j].i, data[i], i) > 0 || strokeOpacityFunc(line[record[j].j], record[j].j, data[i], i) > 0) &&
-              (strokeWidthFunc(line[record[j].i], record[j].i, data[i], i) > 0 || strokeWidthFunc(line[record[j].j], record[j].j, data[i], i) > 0)) {
+          if (segmentVisible(seg, line, data[i], i)) {
             found.push(data[i]);
             indices.push(i);
             extra[i] = j;

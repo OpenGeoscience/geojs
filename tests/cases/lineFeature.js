@@ -182,6 +182,69 @@ describe('geo.lineFeature', function () {
       pt = line.pointSearch({x: 31, y: 32.5});
       expect(pt.found.length).toBe(0);
     });
+    it('pointSearch with strokeOffset', function () {
+      var map, layer, line, pt, p;
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      line = layer.createFeature('line', {selectionAPI: true});
+      /* A line heading east and a closed square traversed counterclockwise.
+       * Positive offsets are to the right of the direction of travel. */
+      line.data([
+        [{x: 0, y: 0}, {x: 10, y: 0}],
+        [{x: 20, y: 0}, {x: 30, y: 0}, {x: 30, y: 10}, {x: 20, y: 10}]
+      ]).style({strokeWidth: 10, closed: function (d, i) { return i === 1; }});
+      function found(x, y, dx, dy) {
+        p = line.featureGcsToDisplay({x: x, y: y});
+        pt = line.pointSearch(map.displayToGcs({x: p.x + dx, y: p.y + dy}));
+        return pt.found.length;
+      }
+      /* centered; display y is down, so +dy is to the right of an eastward
+       * line */
+      expect(found(5, 0, 0, 6.95)).toBe(1);
+      expect(found(5, 0, 0, 7.05)).toBe(0);
+      expect(found(5, 0, 0, -6.95)).toBe(1);
+      expect(found(5, 0, 0, -7.05)).toBe(0);
+      expect(line._updatePointSearchInfo().hasOffset).toBe(false);
+      line.style('strokeOffset', 1);
+      expect(line._updatePointSearchInfo().hasOffset).toBe(true);
+      // the map gcs has y up, so it is mirrored compared to the display
+      expect(line._updatePointSearchInfo().rightSign).toBe(-1);
+      expect(found(5, 0, 0, 11.95)).toBe(1);
+      expect(found(5, 0, 0, 12.05)).toBe(0);
+      expect(found(5, 0, 0, -1.95)).toBe(1);
+      expect(found(5, 0, 0, -2.05)).toBe(0);
+      /* the closing segment of the square heads south, so right is west */
+      expect(found(20, 5, -11.95, 0)).toBe(1);
+      expect(found(20, 5, -12.05, 0)).toBe(0);
+      expect(found(20, 5, 1.95, 0)).toBe(1);
+      expect(found(20, 5, 2.05, 0)).toBe(0);
+      /* the first segment of the square heads east, so right is south */
+      expect(found(25, 0, 0, 11.95)).toBe(1);
+      expect(found(25, 0, 0, -2.05)).toBe(0);
+      line.style('strokeOffset', function (p, j, d, i) { return i === 0 ? -0.5 : 0; });
+      expect(found(5, 0, 0, 4.95)).toBe(1);
+      expect(found(5, 0, 0, 5.05)).toBe(0);
+      expect(found(5, 0, 0, -9.95)).toBe(1);
+      expect(found(5, 0, 0, -10.05)).toBe(0);
+      expect(found(20, 5, -7.05, 0)).toBe(0);
+      expect(found(20, 5, 7.05, 0)).toBe(0);
+      destroyMap();
+      restoreWebglRenderer();
+      /* svg and canvas don't render stroke offsets, so searches ignore them */
+      ['svg', 'canvas'].forEach(function (renderer) {
+        map = createMap();
+        layer = map.createLayer('feature', {renderer: renderer});
+        line = layer.createFeature('line', {selectionAPI: true});
+        line.data([[{x: 0, y: 0}, {x: 10, y: 0}]]).style({strokeWidth: 10, strokeOffset: 1});
+        expect(line._updatePointSearchInfo().hasOffset).toBe(false);
+        expect(found(5, 0, 0, 6.95)).toBe(1);
+        expect(found(5, 0, 0, 7.05)).toBe(0);
+        expect(found(5, 0, 0, -6.95)).toBe(1);
+        expect(found(5, 0, 0, -7.05)).toBe(0);
+        destroyMap();
+      });
+    });
     it('boxSearch', function () {
       var map, layer, line, idx;
       map = createMap();
