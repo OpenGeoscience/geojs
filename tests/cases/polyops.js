@@ -116,6 +116,24 @@ describe('geo.util.polyops', function () {
     difference: {out: undefined, ca: [undefined], cb: [undefined]},
     intersect: {out: [[0, 10], [0, 0], [10, 0], [10, 10]], ca: [[0]], cb: [undefined]},
     xor: {out: [[[-2, 12], [-2, -2], [12, -2], [12, 12]], [[0, 0], [10, 0], [10, 10], [0, 10]]], ca: [[0]], cb: [[0]]}
+  }, {
+    // The xor result has two polygons that touch at vertices.  Neither is a
+    // hole of the other.
+    a: [[0, 0], [10, 0], [10, 10], [0, 10]],
+    b: [[5, 5], [15, 5], [15, 15], [5, 15]],
+    union: {out: [[5, 15], [5, 10], [0, 10], [0, 0], [10, 0], [10, 5], [15, 5], [15, 15]], ca: [[0]], cb: [[0]]},
+    difference: {out: [[5, 5], [5, 10], [0, 10], [0, 0], [10, 0], [10, 5]], ca: [[0]], cb: [undefined]},
+    intersect: {out: [[5, 10], [5, 5], [10, 5], [10, 10]], ca: [undefined], cb: [undefined]},
+    xor: {out: [[[[5, 5], [5, 10], [0, 10], [0, 0], [10, 0], [10, 5]]], [[[5, 15], [5, 10], [10, 10], [10, 5], [15, 5], [15, 15]]]], ca: [[0]], cb: [[1]]}
+  }, {
+    // Two squares that touch at a single vertex.  Neither is a hole of the
+    // other.
+    a: [[0, 0], [5, 0], [5, 5], [0, 5]],
+    b: [[5, 5], [10, 5], [10, 10], [5, 10]],
+    union: {out: [[[[0, 5], [0, 0], [5, 0], [5, 5]]], [[[5, 10], [5, 5], [10, 5], [10, 10]]]], ca: [[0]], cb: [[1]]},
+    difference: {out: [[0, 5], [0, 0], [5, 0], [5, 5]], ca: [[0]], cb: [undefined]},
+    intersect: {out: undefined, ca: [undefined], cb: [undefined]},
+    xor: {out: [[[[0, 5], [0, 0], [5, 0], [5, 5]]], [[[5, 10], [5, 5], [10, 5], [10, 10]]]], ca: [[0]], cb: [[1]]}
   }];
 
   describe('general operations', function () {

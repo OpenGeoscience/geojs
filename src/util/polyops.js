@@ -80,13 +80,41 @@ const AlternateOpNames = {
 };
 
 /**
+ * Check if a region is inside another region.  Points of the region that lie
+ * on the border of the other region (within epsilon) are ambiguous and are
+ * skipped; the first point that is clearly inside or outside decides.  If
+ * every point is on the border, the region is not considered inside.
+ *
+ * @param {geo.point2D[]} region The region to test.
+ * @param {geo.point2D[]} other The possibly enclosing region.
+ * @param {number} epsilon Distance tolerance for being on the border.
+ * @returns {boolean} `true` if region is inside other.
+ * @private
+ */
+function regionInside(region, other, epsilon) {
+  for (let i = 0; i < region.length; i += 1) {
+    const dist = util.distanceToPolygon2d(region[i], other);
+    if (dist > epsilon) {
+      return true;
+    }
+    if (dist < -epsilon) {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
  * Convert a segment list to a polygon list.
  *
  * @param {object[]} seglist A PolyBool segment list.
+ * @param {number} [epsilon] Distance tolerance used when determining if one
+ *    region is nested inside another.  Defaults to 0.
  * @returns {geo.polygonList|undefined} A polygon list.
  * @private
  */
-function seglistToPolygonList(seglist) {
+function seglistToPolygonList(seglist, epsilon) {
+  epsilon = epsilon || 0;
   // This single line doesn't arrange holes correctly
   // return seglist.map((s) => PolyBool.polygon(s).regions);
   /* This uses PolyBools' operations (mostly), but is much slower than needed
@@ -115,9 +143,9 @@ function seglistToPolygonList(seglist) {
     }
     parents.push([]);
     borders.forEach((b, i) => {
-      if (util.pointInPolygon(border[0], b)) {
+      if (regionInside(border, b, epsilon)) {
         parents[borders.length].push(i);
-      } else if (util.pointInPolygon(b[0], border)) {
+      } else if (regionInside(b, border, epsilon)) {
         parents[i].push(borders.length);
       }
     });
@@ -471,7 +499,7 @@ function generalOperationProcess(op, poly1, poly2, opts) {
   } else if (seglist2[0]) {
     seglist = seglist2;
   }
-  let newpoly = seglistToPolygonList(seglist);
+  let newpoly = seglistToPolygonList(seglist, Math.max(mode1.epsilon, mode2.epsilon));
   if (opts.correspond) {
     generateCorrespondence(poly1, poly2, newpoly, opts.correspond);
   }
