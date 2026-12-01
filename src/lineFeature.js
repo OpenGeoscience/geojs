@@ -363,7 +363,7 @@ var lineFeature = function (arg) {
         }
         const dist0 = util.distanceToPolygon2d(u, poly),
             dist1 = util.distanceToPolygon2d(v, poly);
-        if ((dist0 > -r * scale && dist0 < r * scale) || (dist1 > -r * scale && dist1 < r & scale) || dist0 * dist1 < 0) {
+        if ((dist0 > -r * scale && dist0 < r * scale) || (dist1 > -r * scale && dist1 < r * scale) || dist0 * dist1 < 0) {
           partial = true;
           break;
         }
