@@ -160,7 +160,7 @@ var webgl_lineFeature = function (arg) {
         updateFlags = true,
         styleCache, sc5,
         uWidth, uColor, uOpacity,
-        duplicates, dupRecord, dupIdx, dup;
+        duplicates, dupRecord, dupIdx, dup, ranges;
 
     closedVal = util.isFunction(m_this.style('closed')) ? undefined : (closedFunc() || false);
     lineCapVal = util.isFunction(m_this.style('lineCap')) ? undefined : flagsLineCap[lineCapFunc() || 'butt'];
@@ -283,6 +283,9 @@ var webgl_lineFeature = function (arg) {
 
     styleCache = m_geometry.styleCache;
     duplicates = m_geometry.duplicates;
+    /* When only updating style, track which vertices were changed so only
+     * those parts of the buffers are updated. */
+    ranges = onlyStyle ? [] : null;
     flagsBuf = util.getGeomBuffer(geom, 'flags', len);
     strokeWidthBuf = util.getGeomBuffer(geom, 'strokeWidth', len);
     strokeColorBuf = util.getGeomBuffer(geom, 'strokeColor', len * 3);
@@ -325,6 +328,9 @@ var webgl_lineFeature = function (arg) {
         styleCache[sc5 + 4] = uOpacity;
       } else {
         styleCache[i * 5] = NaN;
+      }
+      if (ranges) {
+        ranges.push([dest, dest + (maxj - 1) * orderLen]);
       }
       dupRecord = duplicates[i];
       dupIdx = 0;
@@ -465,12 +471,14 @@ var webgl_lineFeature = function (arg) {
       geom.boundsDirty(true);
       m_mapper.boundsDirtyTimestamp().modified();
     } else {
-      if (updateFlags) {
-        m_mapper.updateSourceBuffer('flags');
+      if (ranges.length) {
+        if (updateFlags) {
+          m_mapper.updateSourceBuffer('flags', undefined, undefined, ranges);
+        }
+        m_mapper.updateSourceBuffer('strokeWidth', undefined, undefined, ranges);
+        m_mapper.updateSourceBuffer('strokeOpacity', undefined, undefined, ranges);
+        m_mapper.updateSourceBuffer('strokeColor', undefined, undefined, ranges);
       }
-      m_mapper.updateSourceBuffer('strokeWidth');
-      m_mapper.updateSourceBuffer('strokeOpacity');
-      m_mapper.updateSourceBuffer('strokeColor');
     }
   }
 

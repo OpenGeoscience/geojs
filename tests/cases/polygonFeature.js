@@ -527,5 +527,63 @@ describe('geo.polygonFeature', function () {
       destroyMap();
       restoreWebglRenderer();
     });
+    it('style-only updates only upload changed vertices', function () {
+      var hover = -1, squares = [];
+      for (var i = 0; i < 4; i += 1) {
+        squares.push([{x: i * 2, y: 0}, {x: i * 2 + 1, y: 0}, {x: i * 2 + 1, y: 1}, {x: i * 2, y: 1}]);
+      }
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      polygons = layer.createFeature('polygon', {
+        style: {
+          uniformPolygon: true,
+          fillColor: function (d, idx, poly, polyidx) {
+            return polyidx === hover ? 'red' : 'blue';
+          }
+        }
+      }).data(squares);
+      polygons._update();
+      layer.renderer()._renderFrame();
+      var ctx = layer.renderer()._glContext(),
+          spy = sinon.spy(ctx, 'bufferSubData'),
+          geom = polygons.actors()[0].mapper().geometryData();
+      /* Each call is [buffer name, start vertex, vertex count].  Each square
+       * is two triangles, so six vertices. */
+      function uploads() {
+        var names = ['fillOpacity', 'fillColor'],
+            components = [1, 3];
+        var result = spy.args.map(function (args, idx) {
+          var name = names[Math.floor(idx / (spy.args.length / 2))],
+              comp = components[names.indexOf(name)],
+              data = geom.sourceByName(name).data(),
+              start = args[1] / 4;
+          expect(Array.from(args[2])).toEqual(Array.from(data.subarray(start, start + args[2].length)));
+          return [name, start / comp, args[2].length / comp];
+        });
+        spy.resetHistory();
+        return result;
+      }
+      hover = 1;
+      polygons.modified();
+      polygons._update();
+      expect(uploads()).toEqual([['fillOpacity', 6, 6], ['fillColor', 6, 6]]);
+      hover = 3;
+      polygons.modified();
+      polygons._update();
+      expect(uploads()).toEqual([
+        ['fillOpacity', 6, 6], ['fillOpacity', 18, 6],
+        ['fillColor', 6, 6], ['fillColor', 18, 6]]);
+      hover = 2;
+      polygons.modified();
+      polygons._update();
+      expect(uploads()).toEqual([['fillOpacity', 12, 12], ['fillColor', 12, 12]]);
+      polygons.modified();
+      polygons._update();
+      expect(uploads()).toEqual([]);
+      spy.restore();
+      destroyMap();
+      restoreWebglRenderer();
+    });
   });
 });

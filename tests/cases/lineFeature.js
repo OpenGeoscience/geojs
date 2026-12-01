@@ -637,6 +637,81 @@ describe('geo.lineFeature', function () {
       destroyMap();
       restoreWebglRenderer();
     });
+    it('style-only updates only upload changed vertices', function () {
+      var hover = -1;
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      line = layer.createFeature('line', {
+        line: function (item) {
+          return item.coord;
+        },
+        style: {
+          strokeColor: function (d, i, line, idx) {
+            return idx === hover ? 'red' : 'black';
+          },
+          uniformLine: true,
+          closed: function (item) {
+            return item.closed;
+          }
+        }
+      }).data(testLines);
+      line._update();
+      layer.renderer()._renderFrame();
+      var ctx = layer.renderer()._glContext(),
+          spy = sinon.spy(ctx, 'bufferSubData'),
+          geom = line.actors()[0].mapper().geometryData();
+      /* Each call is [buffer name, start vertex, vertex count].  The lines
+       * start at vertices 0, 6, 24, 36, 54, 72, (none), 78, and 102. */
+      function uploads() {
+        var names = ['strokeWidth', 'strokeOpacity', 'strokeColor'],
+            components = [1, 1, 3];
+        var result = spy.args.map(function (args, idx) {
+          var name = names[Math.floor(idx / (spy.args.length / 3))],
+              comp = components[names.indexOf(name)],
+              data = geom.sourceByName(name).data(),
+              start = args[1] / 4;
+          expect(Array.from(args[2])).toEqual(Array.from(data.subarray(start, start + args[2].length)));
+          return [name, start / comp, args[2].length / comp];
+        });
+        spy.resetHistory();
+        return result;
+      }
+      hover = 3;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 36, 18], ['strokeOpacity', 36, 18], ['strokeColor', 36, 18]]);
+      hover = 7;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 36, 18], ['strokeWidth', 78, 24],
+        ['strokeOpacity', 36, 18], ['strokeOpacity', 78, 24],
+        ['strokeColor', 36, 18], ['strokeColor', 78, 24]]);
+      // adjacent lines are combined
+      hover = 8;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 78, 36], ['strokeOpacity', 78, 36], ['strokeColor', 78, 36]]);
+      // too many ranges are combined into one
+      var maxRanges = vgl.mapper.maxUpdateRanges;
+      vgl.mapper.maxUpdateRanges = 1;
+      hover = 1;
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([
+        ['strokeWidth', 6, 108], ['strokeOpacity', 6, 108], ['strokeColor', 6, 108]]);
+      vgl.mapper.maxUpdateRanges = maxRanges;
+      // no changes, no uploads
+      line.modified();
+      line._update();
+      expect(uploads()).toEqual([]);
+      spy.restore();
+      destroyMap();
+      restoreWebglRenderer();
+    });
     it('style-only updates of lines with dropped segments', function () {
       var hover = 0, dropIdx = 1;
       mockWebglRenderer();

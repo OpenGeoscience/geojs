@@ -150,7 +150,7 @@ var webgl_polygonFeature = function (arg) {
         numPts = 0,
         geom,
         color, opacity, fill, d, d3, vertices, i, j, k, n,
-        record, item, itemIndex, original;
+        record, item, itemIndex, original, ranges;
 
     fillColorFunc = m_this.style.get('fillColor');
     fillColorVal = util.isFunction(m_this.style('fillColor')) ? undefined : fillColorFunc();
@@ -251,6 +251,9 @@ var webgl_polygonFeature = function (arg) {
       items = m_geometry.items;
       numPts = m_geometry.numPts;
     }
+    /* When only updating style, track which vertices were changed so only
+     * those parts of the buffers are updated. */
+    ranges = onlyStyle ? [] : null;
     fillColor = util.getGeomBuffer(geom, 'fillColor', numPts * 3);
     fillOpacity = util.getGeomBuffer(geom, 'fillOpacity', numPts);
     d = d3 = 0;
@@ -297,6 +300,9 @@ var webgl_polygonFeature = function (arg) {
         d += n;
         d3 += n * 3;
         continue;
+      }
+      if (ranges) {
+        ranges.push([d, d + n]);
       }
       for (i = 0; i < n; i += 1, d += 1, d3 += 3) {
         if (onlyStyle && uniform) {
@@ -353,13 +359,15 @@ var webgl_polygonFeature = function (arg) {
       geom.boundsDirty(true);
       m_mapper.boundsDirtyTimestamp().modified();
     } else {
-      m_mapper.updateSourceBuffer('fillOpacity');
-      m_mapper.updateSourceBuffer('fillColor');
-      if (m_this._hasPatterns) {
-        m_mapper.updateSourceBuffer('patternFillColor');
-        m_mapper.updateSourceBuffer('patternStrokeColor');
-        m_mapper.updateSourceBuffer('patternSymbolProps');
-        m_mapper.updateSourceBuffer('patternPositionProps');
+      if (ranges.length) {
+        m_mapper.updateSourceBuffer('fillOpacity', undefined, undefined, ranges);
+        m_mapper.updateSourceBuffer('fillColor', undefined, undefined, ranges);
+        if (m_this._hasPatterns) {
+          m_mapper.updateSourceBuffer('patternFillColor', undefined, undefined, ranges);
+          m_mapper.updateSourceBuffer('patternStrokeColor', undefined, undefined, ranges);
+          m_mapper.updateSourceBuffer('patternSymbolProps', undefined, undefined, ranges);
+          m_mapper.updateSourceBuffer('patternPositionProps', undefined, undefined, ranges);
+        }
       }
     }
   }
