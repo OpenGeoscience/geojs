@@ -48,7 +48,7 @@ describe('examples', function () {
     }
     var exampleName = examplePath.split('/')[1];
     example.tests.forEach(function (test, idx) {
-      describe('Test ' + exampleName, function () {
+      describe('Test ' + exampleName + (idx ? ' ' + (idx + 1) : ''), function () {
         /* Load the example in the test iframe */
         beforeEach(function (done) {
           sinon.stub(console, 'warn').callsFake(function () {});
