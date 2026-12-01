@@ -488,5 +488,44 @@ describe('geo.polygonFeature', function () {
       destroyMap();
       restoreWebglRenderer();
     });
+    it('per-vertex styles get the vertex and its index', function () {
+      var calls = [];
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      function record(key) {
+        return function (v, idx, d, polyIdx) {
+          calls.push({key: key, v: v, idx: idx, polyIdx: polyIdx});
+          return key === 'fillColor' ? 'red' : 0.5;
+        };
+      }
+      polygons = layer.createFeature('polygon', {
+        style: {
+          fillColor: record('fillColor'),
+          fillOpacity: record('fillOpacity')
+        }
+      }).data(testPolygons);
+      polygons._update();
+      /* The vertex index is into the outer loop followed by the holes */
+      var vertexLists = testPolygons.map(function (poly) {
+        var list = (poly.outer || poly).slice();
+        (poly.inner || []).forEach(function (hole) {
+          if (hole.length >= 3) {
+            list = list.concat(hole);
+          }
+        });
+        return list;
+      });
+      var checked = {fillColor: 0, fillOpacity: 0};
+      calls.forEach(function (call) {
+        expect(call.idx).toBeLessThan(vertexLists[call.polyIdx].length);
+        expect(call.v).toBe(vertexLists[call.polyIdx][call.idx]);
+        checked[call.key] += 1;
+      });
+      expect(checked.fillColor).toBeGreaterThan(0);
+      expect(checked.fillOpacity).toBeGreaterThan(0);
+      destroyMap();
+      restoreWebglRenderer();
+    });
   });
 });
