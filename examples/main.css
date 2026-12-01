@@ -21,6 +21,10 @@ html, body {
   border-radius: 3px;
 }
 
+.thumbnail .variants {
+  padding: 0 9px;
+}
+
 .navbar {
   margin: 0;
 }

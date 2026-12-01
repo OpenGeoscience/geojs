@@ -48,7 +48,7 @@ examples.forEach(function (json) {
 layout: example
 title: ${json.title}
 about: ${json.about.text}
-exampleCss: ${JSON.stringify(json.exampleCss)}
+${json.variants ? 'variants: ' + JSON.stringify(json.variants) + '\n' : ''}exampleCss: ${JSON.stringify(json.exampleCss)}
 exampleJs: ${JSON.stringify(json.exampleJs)}
 ---
 ` + html;

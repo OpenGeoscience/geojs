@@ -45,6 +45,9 @@ no_footer: true
         <div class="row about">
             <div class="col-md-12">
                 <p><%- page.about %></p>
+                <% if (page.variants) { %>
+                <p>Also see:<% for (let variant of page.variants) { %> <a href="?<%= variant.query %>"><%= variant.title %></a><% } %></p>
+                <% } %>
             </div>
         </div>
     </div>
