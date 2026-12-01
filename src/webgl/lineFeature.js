@@ -157,7 +157,8 @@ var webgl_lineFeature = function (arg) {
         dest, dest3,
         geom = m_mapper.geometryData(),
         closedFunc = m_this.style.get('closed'), closedVal, closed,
-        updateFlags = true;
+        updateFlags = true,
+        duplicates, dupRecord, dupIdx, dup;
 
     closedVal = util.isFunction(m_this.style('closed')) ? undefined : (closedFunc() || false);
     lineCapVal = util.isFunction(m_this.style('lineCap')) ? undefined : flagsLineCap[lineCapFunc() || 'butt'];
@@ -176,6 +177,21 @@ var webgl_lineFeature = function (arg) {
     }
     m_flagsUniform.set(fixedFlags);
     m_antialiasingUniform.set(antialiasing);
+
+    /* Lines with uniformLine 'drop' don't render zero-length segments, which
+     * changes where the line's other segments are placed in the buffers.  If
+     * this has changed for any line with zero-length segments, recompute the
+     * geometry. */
+    if (onlyStyle) {
+      for (const key in m_geometry.duplicates) {
+        i = +key;
+        uniform = uniformVal === undefined ? uniformFunc(m_geometry.lineItemList[i], i) : uniformVal;
+        if ((uniform === 'drop') !== m_geometry.duplicates[key].drop) {
+          onlyStyle = false;
+          break;
+        }
+      }
+    }
 
     if (!onlyStyle) {
       var position = [],
@@ -240,6 +256,10 @@ var webgl_lineFeature = function (arg) {
         numSegments: numSegments,
         closed: closed,
         lineItemList: lineItemList,
+        /* For lines with zero-length segments, an object with `j`, a list of
+         * the vertex indices that end those segments, and `drop`, whether
+         * those segments were dropped from the buffers. */
+        duplicates: {},
         lineCapVal: lineCapVal,
         lineJoinVal: lineJoinVal,
         strokeOffsetVal: strokeOffsetVal
@@ -256,6 +276,7 @@ var webgl_lineFeature = function (arg) {
       );
     }
 
+    duplicates = m_geometry.duplicates;
     flagsBuf = util.getGeomBuffer(geom, 'flags', len);
     strokeWidthBuf = util.getGeomBuffer(geom, 'strokeWidth', len);
     strokeColorBuf = util.getGeomBuffer(geom, 'strokeColor', len * 3);
@@ -273,6 +294,8 @@ var webgl_lineFeature = function (arg) {
       firstPosIdx3 = posIdx3;
       maxj = lineItem.length + (closedVal === 2 ? 1 : 0);
       skipped = 0;
+      dupRecord = duplicates[i];
+      dupIdx = 0;
       for (j = 0; j < maxj; j += 1, posIdx3 += 3) {
         lidx = j;
         if (j === lineItem.length) {
@@ -333,7 +356,22 @@ var webgl_lineFeature = function (arg) {
         }
 
         if (j) {
-          if (drop && j > 1 && position[vert[0].pos] === position[vert[1].pos] && position[vert[0].pos + 1] === position[vert[1].pos + 1]) {
+          dup = false;
+          if (j > 1) {
+            if (!onlyStyle) {
+              dup = position[vert[0].pos] === position[vert[1].pos] && position[vert[0].pos + 1] === position[vert[1].pos + 1];
+              if (dup) {
+                if (!dupRecord) {
+                  dupRecord = duplicates[i] = {j: [], drop: drop};
+                }
+                dupRecord.j.push(j);
+              }
+            } else if (dupRecord && dupRecord.j[dupIdx] === j) {
+              dup = true;
+              dupIdx += 1;
+            }
+          }
+          if (drop && dup) {
             skipped += 1;
             continue;
           }

@@ -462,5 +462,65 @@ describe('geo.lineFeature', function () {
       destroyMap();
       restoreWebglRenderer();
     });
+    it('style-only updates of lines with dropped segments', function () {
+      var hover = 0, dropIdx = 1;
+      mockWebglRenderer();
+      map = createMap();
+      layer = map.createLayer('feature', {renderer: 'webgl'});
+      var dupLines = [
+        [{x: 0, y: 0}, {x: 1, y: 0}, {x: 1, y: 0}, {x: 2, y: 1}, {x: 2, y: 1}, {x: 3, y: 0}],
+        [{x: 0, y: 5}, {x: 1, y: 5}, {x: 1, y: 5}, {x: 1, y: 5}, {x: 2, y: 6}, {x: 0, y: 5}],
+        [{x: 0, y: 10}, {x: 1, y: 10}, {x: 2, y: 11}]
+      ];
+      function makeLine() {
+        return layer.createFeature('line', {
+          style: {
+            strokeColor: function (d, i, line, idx) {
+              return idx === hover ? 'red' : 'black';
+            },
+            uniformLine: function (line, idx) {
+              return idx === dropIdx || idx === 2 ? 'drop' : true;
+            },
+            closed: function (line, idx) {
+              return idx === 1;
+            }
+          }
+        }).data(dupLines);
+      }
+      function buffers(feature) {
+        var geom = feature.actors()[0].mapper().geometryData(), result = {};
+        var opacity = geom.sourceByName('strokeOpacity').data();
+        ['pos', 'prev', 'next', 'far', 'flags', 'strokeWidth', 'strokeColor', 'strokeOpacity'].forEach(function (key) {
+          var data = Array.from(geom.sourceByName(key).data()),
+              per = data.length / opacity.length;
+          /* vertices with negative opacity aren't rendered, so their other
+           * values don't matter */
+          result[key] = data.map(function (val, idx) {
+            return opacity[Math.floor(idx / per)] < 0 && key !== 'strokeOpacity' ? 0 : val;
+          });
+        });
+        return result;
+      }
+      function compare() {
+        var fresh = makeLine();
+        fresh._update();
+        expect(buffers(line)).toEqual(buffers(fresh));
+        layer.deleteFeature(fresh);
+      }
+      line = makeLine();
+      line._update();
+      // change the style of a line with dropped segments
+      hover = 1;
+      line.modified();
+      line._update();
+      compare();
+      // change which line drops segments
+      dropIdx = 0;
+      line.modified();
+      line._update();
+      compare();
+      destroyMap();
+      restoreWebglRenderer();
+    });
   });
 });
