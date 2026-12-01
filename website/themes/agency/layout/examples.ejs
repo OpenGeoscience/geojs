@@ -24,6 +24,9 @@
                         </div>
                         <div class="col-xs-7 word-container">
                             <a href="<%- example.name %>"><h4 class="title"><%- example.title %></h4></a>
+                            <% if (example.variants) { %>
+                            <div class="variants">Also see:<% for (let variant of example.variants) { %> <a href="<%- example.name %>/?<%= variant.query %>"><%= variant.title %></a><% } %></div>
+                            <% } %>
                             <div class="description"><%- example.description %></div>
                         </div>
                     </div>

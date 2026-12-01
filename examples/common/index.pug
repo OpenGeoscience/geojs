@@ -56,6 +56,12 @@ html(lang="en")
                 h4.modal-title !{about.title || title}
               .modal-body
                 p.text-left !{about.text}
+                if variants
+                  p.text-left
+                    | Also see:
+                    each variant in variants
+                      = ' '
+                      a(href="?" + variant.query)= variant.title
                 p.text-right © Kitware, Inc.
               .modal-footer
                 button.btn.btn-primary(data-bs-dismiss="modal") Close

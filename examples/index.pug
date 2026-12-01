@@ -10,6 +10,12 @@ mixin thumbnail(ex)
           if ex.about.text
             .description
               p= ex.about.text
+      if ex.variants
+        p.variants
+          | Also see:
+          each variant in ex.variants
+            = ' '
+            a(href=ex.path + "/?" + variant.query)= variant.title
 
 block prepend headerButtons
   ul.nav.navbar-nav.navbar-right

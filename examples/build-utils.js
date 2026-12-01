@@ -89,11 +89,15 @@ function writeYamlList(dir, filename, records) {
     yaml.dump(records.filter(function (t) {
       return !t.disabled;
     }).map(function (t) {
-      return {
+      const record = {
         name: t.path,
         title: t.title,
         description: (t.about || {}).text || t.title
       };
+      if (t.variants) {
+        record.variants = t.variants;
+      }
+      return record;
     }))
   );
 }
