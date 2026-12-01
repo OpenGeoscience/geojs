@@ -313,13 +313,13 @@ var webgl_polygonFeature = function (arg) {
             indices[d] = i;
           }
           if (!uniform && fillColorVal === undefined) {
-            color = fillColorFunc(original[j], j, item, itemIndex);
+            color = fillColorFunc(original[itemsktri[i]], itemsktri[i], item, itemIndex);
           }
           fillColor[d3] = color.r;
           fillColor[d3 + 1] = color.g;
           fillColor[d3 + 2] = color.b;
           if (!uniform && fill && fillOpacityVal === undefined) {
-            opacity = fillOpacityFunc(original[j], j, item, itemIndex);
+            opacity = fillOpacityFunc(original[itemsktri[i]], itemsktri[i], item, itemIndex);
           }
           fillOpacity[d] = opacity;
         }
