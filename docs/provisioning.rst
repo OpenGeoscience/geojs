@@ -14,7 +14,7 @@ basic installation.
 
 Add nodejs to the sources so it can be installed ::
 
-    wget -qO- https://deb.nodesource.com/setup_15.x | sudo bash -
+    wget -qO- https://deb.nodesource.com/setup_22.x | sudo bash -
 
 Install required packages ::
 

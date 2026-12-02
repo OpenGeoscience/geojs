@@ -88,7 +88,6 @@
     "stylus": "^0.64.0",
     "stylus-loader": "^9.0.0",
     "swc-minify-webpack-plugin": "^2.1.3",
-    "tar": "^7.4.3",
     "terser-webpack-plugin": "^5.3.1",
     "touch-emulator": "^1.0.0",
     "webpack": "^5.68.0",
@@ -133,6 +132,9 @@
         }
       ]
     ]
+  },
+  "engines": {
+    "node": ">=22"
   },
   "scripts": {
     "build": "npm-run-all -p build-full build-lean",
