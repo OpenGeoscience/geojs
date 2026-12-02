@@ -1,8 +1,8 @@
+var childProcess = require('child_process');
 var crypto = require('crypto');
 var fs = require('fs');
 var https = require('https');
 var path = require('path');
-var tar = require('tar');
 
 var registry = {
   'AdderallCities2015.csv': 'c3e984482cc6db1193a6dca2a55396a2baad8541a5c8c679f33750b76f766f40a119ec3e63abbabcd095d752c3df8ce21bf24cbe629502121f24ba90b4b0674c',
@@ -59,7 +59,9 @@ function checksumFile(hashName, filepath) {
 function untgz(filepath) {
   var dest = filepath.substr(0, filepath.length - 4);
   fs.mkdirSync(dest, {recursive: true});
-  return tar.x({file: filepath, cwd: dest});
+  /* Use the system tar (present on Linux, macOS, and Windows 10+) rather than
+   * the npm tar package to avoid a dependency with a history of CVEs. */
+  childProcess.execFileSync('tar', ['-xzf', filepath, '-C', dest], {stdio: 'inherit'});
 }
 
 var base_url = 'https://data.kitware.com/api/v1/file/hashsum/{algo}/{hashvalue}/download';
