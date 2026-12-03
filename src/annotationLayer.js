@@ -37,6 +37,10 @@ const lineAnnotation = require('./annotation/lineAnnotation');
  *   allowed by the associated feature to be shown.
  * @property {boolean} [clickToEdit=false] Truthy to allow clicking an
  *   annotation to place it in edit mode.
+ * @property {string} [defaultBooleanOperation] A boolean operation, such as
+ *   `'union'`, to use when an annotation is created with no modifier keys.
+ *   When set, alt (or meta) alone creates the annotation with no boolean
+ *   operation.
  * @property {geo.textFeature.styleSpec} [defaultLabelStyle] Default styles for
  *   labels.
  */
@@ -444,11 +448,13 @@ var annotationLayer = function (arg) {
     if (m_this.mode() !== m_this.modes.edit && ops && (m_this.currentAnnotation._coordinates().length < 2 || m_this.mode() === m_this.modes.cursor)) {
       if (evt.modifiers) {
         const mod = (evt.modifiers.shift ? 's' : '') + (evt.modifiers.ctrl ? 'c' : '') + (evt.modifiers.meta || evt.modifiers.alt ? 'a' : '');
-        if (mod === '' && !m_this._currentBooleanClass) {
+        const defaultOp = m_options.defaultBooleanOperation ? 'annotation-' + m_options.defaultBooleanOperation : undefined;
+        if (mod === '' && !m_this._currentBooleanClass && !defaultOp) {
           return;
         }
         const op = Object.keys(m_this._booleanClasses).find((op) =>
-          m_this._booleanClasses[op].includes(mod) && (ops === true || ops.includes(op)));
+          (m_this._booleanClasses[op].includes(mod) || (mod === '' && op === defaultOp)) &&
+          (ops === true || ops.includes(op)));
         if (m_this._currentBooleanClass === op) {
           return;
         }

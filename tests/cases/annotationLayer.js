@@ -421,6 +421,28 @@ describe('geo.annotationLayer', function () {
     it('currentBooleanOperation', function () {
       expect(layer.currentBooleanOperation()).toBe(undefined);
     });
+    it('defaultBooleanOperation', function () {
+      layer.mode('polygon');
+      layer._handleMouseMoveModifiers({modifiers: {}});
+      expect(layer.currentBooleanOperation()).toBe(undefined);
+      layer.options('defaultBooleanOperation', 'union');
+      layer._handleMouseMoveModifiers({modifiers: {}});
+      expect(layer.currentBooleanOperation()).toBe('union');
+      expect(map.node().hasClass('annotation-union')).toBe(true);
+      layer._handleMouseMoveModifiers({modifiers: {alt: true}});
+      expect(layer.currentBooleanOperation()).toBe(undefined);
+      layer._handleMouseMoveModifiers({modifiers: {meta: true}});
+      expect(layer.currentBooleanOperation()).toBe(undefined);
+      layer._handleMouseMoveModifiers({modifiers: {shift: true, alt: true}});
+      expect(layer.currentBooleanOperation()).toBe('xor');
+      layer._handleMouseMoveModifiers({modifiers: {ctrl: true}});
+      expect(layer.currentBooleanOperation()).toBe('difference');
+      layer.options('defaultBooleanOperation', null);
+      layer._handleMouseMoveModifiers({modifiers: {}});
+      expect(layer.currentBooleanOperation()).toBe(undefined);
+      expect(map.node().hasClass('annotation-union')).toBe(false);
+      layer.mode(null);
+    });
   });
   describe('Private utility functions', function () {
     var map, layer, point, rect, rect2, editActionEvent = 0;
