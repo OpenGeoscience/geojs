@@ -14,13 +14,23 @@ var feature = require('./feature');
  *   beyond the width ``x`` and height ``y`` are transparent. ``left``,
  *   ``top``, ``right``, ``bottom`` extract a specific part of the image tile
  *   as the source and expand it to fill the conceptual space before any crop
- *   width and height are applied.
+ *   width and height are applied.  The source rectangle is in image pixels
+ *   with ``left`` and ``right`` measured from the left edge of the image and
+ *   ``top`` and ``bottom`` measured up from the bottom edge of the image, as
+ *   in WebGL texture coordinates.  To show image rows ``r0`` (inclusive)
+ *   through ``r1`` (exclusive) counted from the top of the image, use
+ *   ``top: height - r1, bottom: height - r0``.  All renderers use this
+ *   convention.
  * @property {number} [crop.x] Width of image after crop.
  * @property {number} [crop.y] Height of image after crop.
- * @property {number} [crop.left] Left coordinate of image source.
- * @property {number} [crop.top] Top coordinate of image source.
- * @property {number} [crop.right] Right coordinate of image source.
- * @property {number} [crop.bottom] Bottom coordinate of image source.
+ * @property {number} [crop.left] Left coordinate of image source, in pixels
+ *   from the left edge.
+ * @property {number} [crop.top] Lower coordinate of image source, in pixels
+ *   from the bottom edge.  This is ``height - (last row + 1)``.
+ * @property {number} [crop.right] Right coordinate of image source, in
+ *   pixels from the left edge.
+ * @property {number} [crop.bottom] Upper coordinate of image source, in
+ *   pixels from the bottom edge.  This is ``height - first row``.
  */
 
 /**

@@ -89,6 +89,8 @@ $(function () {
     ll: {x: -88, y: 49},
     ur: {x: -58, y: 63},
     image: 'flower1.jpg',
+    // crop top and bottom are measured up from the bottom edge of the image;
+    // this shows image rows 80 through 320 of the 340 pixel tall image.
     crop: {left: 10, right: 240, top: 20, bottom: 260}
   }];
   if (query.canvas === 'true') {

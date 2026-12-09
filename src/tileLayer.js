@@ -994,15 +994,17 @@ var tileLayer = function (arg) {
   };
 
   /**
-   * Compute the quad bounds and top-down source image sub-rectangle for
-   * rendering a transient fallback placeholder of `tile` from `ancestor`.
+   * Compute the quad bounds and source image sub-rectangle for rendering a
+   * transient fallback placeholder of `tile` from `ancestor`.
    *
    * @protected
    * @param {geo.tile} tile The pending target tile.
    * @param {geo.tile} ancestor The fetched coarser ancestor tile.
    * @returns {object|null} Object with `ul`, `ll`, `ur`, `lr`, `src`
-   *   (`{left, top, right, bottom}` in top-down image pixels), `width`,
-   *   and `height`, or `null` if the tile or ancestor has zero area.
+   *   (`{left, top, right, bottom}` in image pixels using the
+   *   `geo.quadFeature.position` crop convention, where `top` and `bottom`
+   *   are measured up from the bottom of the image), `width`, and `height`,
+   *   or `null` if the tile or ancestor has zero area.
    */
   this._fallbackTileGeometry = function (tile, ancestor) {
     if (!ancestor || !ancestor.image) {
@@ -1065,11 +1067,13 @@ var tileLayer = function (arg) {
       lr: m_this.fromLocal(m_this.fromLevel({
         x: tRight - to.x, y: tBottom - to.y
       }, level), 0),
+      /* The image rows are computed top-down and converted to the quad
+       * feature's bottom-up crop convention. */
       src: {
         left: (aOverlapLeft + u0 * ancestor.size.x) * scaleX,
-        top: (aOverlapTop + v0 * ancestor.size.y) * scaleY,
+        top: h - (aOverlapTop + v1 * ancestor.size.y) * scaleY,
         right: (aOverlapLeft + u1 * ancestor.size.x) * scaleX,
-        bottom: (aOverlapTop + v1 * ancestor.size.y) * scaleY
+        bottom: h - (aOverlapTop + v0 * ancestor.size.y) * scaleY
       },
       width: w,
       height: h

@@ -1884,10 +1884,12 @@ describe('geo.tileLayer', function () {
       var a0 = makeDeferredTile({level: 0, x: 0, y: 0}, {x: 256, y: 256}, img);
       a0.resolveTile();
 
-      // Full tile (1, 0, 0) cropped vertically to y=200
+      // Full tile (1, 0, 0) cropped vertically to y=200.  The source rows are
+      // image rows [0..100] from the top, expressed as the quad feature's
+      // bottom-up top/bottom values for the 256 pixel tall ancestor.
       var t100 = makeDeferredTile({level: 1, x: 0, y: 0});
       var g100 = l._fallbackTileGeometry(t100, a0);
-      expect(g100.src).toEqual({left: 0, top: 0, right: 128, bottom: 100});
+      expect(g100.src).toEqual({left: 0, top: 156, right: 128, bottom: 256});
       expect(g100.ul.x).toBeCloseTo(0);
       expect(g100.ul.y).toBeCloseTo(0);
       expect(g100.lr.x).toBeCloseTo(128);
@@ -1897,9 +1899,9 @@ describe('geo.tileLayer', function () {
       var t110 = makeDeferredTile({level: 1, x: 1, y: 0});
       var g110 = l._fallbackTileGeometry(t110, a0);
       expect(g110.src.left).toBeCloseTo(128);
-      expect(g110.src.top).toBeCloseTo(0);
+      expect(g110.src.top).toBeCloseTo(156);
       expect(g110.src.right).toBeCloseTo(150);
-      expect(g110.src.bottom).toBeCloseTo(100);
+      expect(g110.src.bottom).toBeCloseTo(256);
       expect(g110.ul.x).toBeCloseTo(128);
       expect(g110.lr.x).toBeCloseTo(150);
       expect(g110.ul.y).toBeCloseTo(0);
@@ -1909,13 +1911,14 @@ describe('geo.tileLayer', function () {
       var t101 = makeDeferredTile({level: 1, x: 0, y: 1});
       expect(l._fallbackTileGeometry(t101, a0)).toBe(null);
 
-      // Grandparent (z-2): tile (2, 1, 1) within 600x400 -> x in [256..512], y in [256..400]
+      // Grandparent (z-2): tile (2, 1, 1) within 600x400 -> x in [256..512], y in [256..400],
+      // which is image rows [64..100] from the top.
       var t211 = makeDeferredTile({level: 2, x: 1, y: 1});
       var g211 = l._fallbackTileGeometry(t211, a0);
       expect(g211.src.left).toBeCloseTo(64);
       expect(g211.src.right).toBeCloseTo(128);
-      expect(g211.src.top).toBeCloseTo(64);
-      expect(g211.src.bottom).toBeCloseTo(100);
+      expect(g211.src.top).toBeCloseTo(156);
+      expect(g211.src.bottom).toBeCloseTo(192);
     });
 
     it('WebGL renderer fallback lifecycle, crop Y-flip, zOffset, and cleanup', function () {

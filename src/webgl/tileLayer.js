@@ -177,15 +177,11 @@ var webgl_tileLayer = function () {
           ll: geom.ll,
           ur: geom.ur,
           lr: geom.lr,
-          /* WebGL textures are uploaded with UNPACK_FLIP_Y_WEBGL = true and
-           * quadFeatureImage.vert maps textureCoord.t = 0 (ll) to cropsource.t
-           * and textureCoord.t = 1 (ul) to cropsource.q, so top/bottom are
-           * measured from the bottom of the image. */
           crop: {
             left: geom.src.left,
-            top: geom.height - geom.src.bottom,
+            top: geom.src.top,
             right: geom.src.right,
-            bottom: geom.height - geom.src.top
+            bottom: geom.src.bottom
           }
         },
         z = 0;
