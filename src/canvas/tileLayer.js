@@ -8,7 +8,8 @@ var canvas_tileLayer = function () {
       s_update = this._update,
       m_quadFeature,
       m_nextTileId = 0,
-      m_tiles = [];
+      m_tiles = [],
+      m_fallbackQuads = {};
 
   /* Add a tile to the list of quads */
   this._drawTile = function (tile) {
@@ -62,6 +63,74 @@ var canvas_tileLayer = function () {
   };
 
   /**
+   * Draw a transient cropped fallback quad for a pending tile using a cached
+   * coarser ancestor's image.
+   *
+   * @param {geo.tile} tile The pending tile.
+   * @param {geo.tile} ancestor The fetched coarser ancestor tile.
+   * @returns {boolean} True if a fallback quad was added.
+   * @memberof geo.canvas.tileLayer
+   */
+  this._drawFallbackTile = function (tile, ancestor) {
+    if (!m_quadFeature) {
+      return false;
+    }
+    var geom = m_this._fallbackTileGeometry(tile, ancestor);
+    if (!geom) {
+      return false;
+    }
+    var level = tile.index.level || 0,
+        quad = {
+          ul: geom.ul,
+          ll: geom.ll,
+          ur: geom.ur,
+          lr: geom.lr,
+          crop: {
+            left: geom.src.left,
+            top: geom.src.top,
+            right: geom.src.right,
+            bottom: geom.src.bottom
+          }
+        };
+    quad.ul.z = quad.ll.z = quad.ur.z = quad.lr.z = level;
+    m_nextTileId += 1;
+    quad.id = m_nextTileId;
+    quad.image = ancestor.image;
+    m_fallbackQuads[tile.toString()] = quad.id;
+    m_tiles.push(quad);
+    m_quadFeature.data(m_tiles);
+    m_quadFeature._update();
+    m_this.draw();
+    return true;
+  };
+
+  /**
+   * Remove a transient fallback quad for a tile.
+   *
+   * @param {geo.tile|string} tile The tile or its hash string.
+   * @memberof geo.canvas.tileLayer
+   */
+  this._removeFallbackTile = function (tile) {
+    var hash = typeof tile === 'string' ? tile : tile.toString(),
+        quadId = m_fallbackQuads[hash];
+    if (quadId === undefined) {
+      return;
+    }
+    delete m_fallbackQuads[hash];
+    if (m_quadFeature) {
+      for (var i = 0; i < m_tiles.length; i += 1) {
+        if (m_tiles[i].id === quadId) {
+          m_tiles.splice(i, 1);
+          break;
+        }
+      }
+      m_quadFeature.data(m_tiles);
+      m_quadFeature._update();
+      m_this.draw();
+    }
+  };
+
+  /**
    * Update layer.
    *
    * @param {object} request A value to pass to the parent class.
@@ -83,6 +152,7 @@ var canvas_tileLayer = function () {
     m_this.deleteFeature(m_quadFeature);
     m_quadFeature = null;
     m_tiles = [];
+    m_fallbackQuads = {};
     s_exit.apply(m_this, arguments);
   };
 

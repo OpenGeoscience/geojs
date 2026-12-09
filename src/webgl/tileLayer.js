@@ -14,7 +14,38 @@ var webgl_tileLayer = function () {
       s_zIndex = this.zIndex,
       m_quadFeature,
       m_nextTileId = 0,
-      m_tiles = [];
+      m_tiles = [],
+      m_fallbackQuads = {};
+
+  /**
+   * Compute a zOffset per layer and level.  This ensures all tile levels in
+   * all tile layers are sorted with the earlier layers and lower levels on
+   * the bottom.  Ideally, don't change the z values, since the z-buffer may
+   * be expected to have the correct values, but by shifting each layer a
+   * small offset, the levels will appear in the correct order and avoid
+   * z-fighting.  The zOffset is applied *after* matrix transformations, and
+   * is in the webgl clip space of [0-1] with the resolution of the
+   * DEPTH_BITS.
+   *
+   * @private
+   * @param {number} level The tile zoom level.
+   * @returns {number} The clip-space zOffset value.
+   */
+  function computeZOffset(level) {
+    var keepAll = m_this._options.keepLower && m_this._options.keepLower !== 'fallback',
+        offset = keepAll ? m_this._options.maxLevel - level + 1 : 1,
+        depthBits = m_this.renderer().contextRenderer().m_depthBits || 16,
+        upperTileLayers = m_this.map().listSceneObjects().filter(function (object) {
+          return object instanceof tileLayer;
+        });
+    upperTileLayers = upperTileLayers.slice(upperTileLayers.indexOf(m_this) + 1);
+    upperTileLayers.forEach(function (object) {
+      var objKeepAll = object._options.keepLower && object._options.keepLower !== 'fallback';
+      offset += objKeepAll ? object._options.maxLevel - object._options.minLevel + 1 : 1;
+    });
+    /* See the definition of `_zOffsetMultiple` for more details. */
+    return offset * Math.pow(2, -depthBits) * tileLayer._zOffsetMultiple;
+  }
 
   /**
    * Add a tile to the list of quads.
@@ -31,8 +62,6 @@ var webgl_tileLayer = function () {
         to = m_this._tileOffset(level),
         crop = m_this.tileCropFromBounds(tile),
         quad = {},
-        offset, upperTileLayers,
-        depthBits = m_this.renderer().contextRenderer().m_depthBits,
         z = 0;  // this will change if tileLayers have topography
 
     if (crop) {
@@ -55,24 +84,7 @@ var webgl_tileLayer = function () {
     }, level), 0);
     quad.ul.z = quad.ll.z = quad.ur.z = quad.lr.z = z;
 
-    /* Compute a zOffset per layer and level.  This ensures all tile levels in
-     * all tile layers are sorted with the earlier layers and lower levels on
-     * the bottom.  Ideally, don't change the z values, since the z-buffer may
-     * be expected to have the correct values, but by shifting each layer a
-     * small offset, the levels will appear in the correct order and avoid
-     * z-fighting.  The zOffset is applied *after* matrix transformations, and
-     * is in the webgl clip space of [0-1] with the resolution of the
-     * DEPTH_BITS. */
-    offset = m_this._options.keepLower ? m_this._options.maxLevel - level + 1 : 1;
-    upperTileLayers = m_this.map().listSceneObjects().filter(function (object) {
-      return object instanceof tileLayer;
-    });
-    upperTileLayers = upperTileLayers.slice(upperTileLayers.indexOf(m_this) + 1);
-    upperTileLayers.forEach(function (object) {
-      offset += object._options.keepLower ? object._options.maxLevel - object._options.minLevel + 1 : 1;
-    });
-    /* See the definition of `_zOffsetMultiple` for more details. */
-    quad.zOffset = offset * Math.pow(2, -depthBits) * tileLayer._zOffsetMultiple;
+    quad.zOffset = computeZOffset(level);
 
     m_nextTileId += 1;
     quad.id = m_nextTileId;
@@ -93,6 +105,80 @@ var webgl_tileLayer = function () {
     if (tile.quadId !== undefined && m_quadFeature) {
       for (var i = 0; i < m_tiles.length; i += 1) {
         if (m_tiles[i].id === tile.quadId) {
+          m_tiles.splice(i, 1);
+          break;
+        }
+      }
+      m_quadFeature.data(m_tiles);
+      m_quadFeature._update();
+      m_this.draw();
+    }
+  };
+
+  /**
+   * Draw a transient cropped fallback quad for a pending tile using a cached
+   * coarser ancestor's image.
+   *
+   * @param {geo.tile} tile The pending tile.
+   * @param {geo.tile} ancestor The fetched coarser ancestor tile.
+   * @returns {boolean} True if a fallback quad was added.
+   * @memberof geo.webgl.tileLayer
+   */
+  this._drawFallbackTile = function (tile, ancestor) {
+    if (!m_quadFeature) {
+      return false;
+    }
+    var geom = m_this._fallbackTileGeometry(tile, ancestor);
+    if (!geom) {
+      return false;
+    }
+    var level = tile.index.level || 0,
+        quad = {
+          ul: geom.ul,
+          ll: geom.ll,
+          ur: geom.ur,
+          lr: geom.lr,
+          /* WebGL textures are uploaded with UNPACK_FLIP_Y_WEBGL = true and
+           * quadFeatureImage.vert maps textureCoord.t = 0 (ll) to cropsource.t
+           * and textureCoord.t = 1 (ul) to cropsource.q, so top/bottom are
+           * measured from the bottom of the image. */
+          crop: {
+            left: geom.src.left,
+            top: geom.height - geom.src.bottom,
+            right: geom.src.right,
+            bottom: geom.height - geom.src.top
+          }
+        },
+        z = 0;
+    quad.ul.z = quad.ll.z = quad.ur.z = quad.lr.z = z;
+    quad.zOffset = computeZOffset(level);
+    m_nextTileId += 1;
+    quad.id = m_nextTileId;
+    quad.image = ancestor.image;
+    m_fallbackQuads[tile.toString()] = quad.id;
+    m_tiles.push(quad);
+    m_quadFeature.data(m_tiles);
+    m_quadFeature._update();
+    m_this.draw();
+    return true;
+  };
+
+  /**
+   * Remove a transient fallback quad for a tile.
+   *
+   * @param {geo.tile|string} tile The tile or its hash string.
+   * @memberof geo.webgl.tileLayer
+   */
+  this._removeFallbackTile = function (tile) {
+    var hash = typeof tile === 'string' ? tile : tile.toString(),
+        quadId = m_fallbackQuads[hash];
+    if (quadId === undefined) {
+      return;
+    }
+    delete m_fallbackQuads[hash];
+    if (m_quadFeature) {
+      for (var i = 0; i < m_tiles.length; i += 1) {
+        if (m_tiles[i].id === quadId) {
           m_tiles.splice(i, 1);
           break;
         }
@@ -213,6 +299,7 @@ var webgl_tileLayer = function () {
     m_this.deleteFeature(m_quadFeature);
     m_quadFeature = null;
     m_tiles = [];
+    m_fallbackQuads = {};
     s_exit.apply(m_this, arguments);
   };
 

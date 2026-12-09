@@ -468,7 +468,9 @@ var webgl_quadFeature = function (arg) {
         quadh = h;
         context.uniform4fv(renderState.m_material.shaderProgram()
           .uniformLocation('cropsource'), new Float32Array([
-          cropsrc.left / w, cropsrc.top / h, cropsrc.right / w, cropsrc.bottom / h]));
+          (cropsrc.left || 0) / w, (cropsrc.top || 0) / h,
+          (cropsrc.right === undefined ? w : cropsrc.right) / w,
+          (cropsrc.bottom === undefined ? h : cropsrc.bottom) / h]));
       }
       context.bindBuffer(context.ARRAY_BUFFER, m_glBuffers.imgQuadsPosition);
       context.vertexAttribPointer(vgl.vertexAttributeKeys.Position, 3,
