@@ -18,7 +18,8 @@ var util = require('./util');
  *   level and returns `{x: (num), y: (num)}` with the number of tiles at that
  *   zoom level.
  * @property {number} [cacheSize=600] The maximum number of tiles to cache.
- *   The default is 200 if keepLower is false.
+ *   The default is 200 if keepLower is false, or 600 when keepLower is truthy
+ *   (including `'fallback'`).
  * @property {geo.fetchQueue} [queue] A fetch queue to use.  If unspecified, a
  *   new queue is created.
  * @property {number} [queueSize=6] The queue size.  Most browsers make at most
@@ -30,9 +31,17 @@ var util = require('./util');
  *   1 can reduce the load on the tile server.  After the initial queue of
  *   tiles are loaded, the `queueSize` is used for all additional queries
  *   unless the `initialQueueSize` is set again or the tile cache is reset.
- * @property {boolean} [keepLower=true] When truthy, keep lower zoom level
- *   tiles when showing high zoom level tiles.  This uses more memory but
- *   results in smoother transitions.
+ * @property {boolean|string} [keepLower=true] When `true` (or truthy other
+ *   than `'fallback'`), keep lower zoom level tiles when showing high zoom
+ *   level tiles.  This uses more memory but results in smoother transitions.
+ *   When `false`, only fetch and keep the current zoom level.  When
+ *   `'fallback'`, fetch only the current zoom level and do not keep lower
+ *   zoom level tiles stacked behind loaded tiles (avoiding halos on
+ *   semi-transparent layers), but temporarily display a cropped region of
+ *   the nearest already-cached coarser ancestor tile while a current-level
+ *   tile is still loading.  Placeholders cover each tile's core area, so
+ *   layers that use `tileOverlap` can briefly draw the overlap strip twice
+ *   where a loaded tile adjoins a placeholder.
  * @property {boolean} [wrapX=true] Wrap in the x-direction.
  * @property {boolean} [wrapY=false] Wrap in the y-direction.
  * @property {string|Function} [url=null] A function taking the current tile
@@ -245,6 +254,14 @@ var tileLayer = function (arg) {
 
   // initialize the object that keeps track of actively drawn tiles
   this._activeTiles = {};
+
+  // initialize the object that keeps track of transient fallback placeholders
+  this._fallbackTiles = {};
+
+  // helper indicating whether all lower zoom levels should be kept active
+  function keepLowerAll() {
+    return !!(m_this._options.keepLower && m_this._options.keepLower !== 'fallback');
+  }
 
   // initialize the object that stores active tile regions in a
   // tree-like structure providing quick queries to determine
@@ -699,7 +716,7 @@ var tileLayer = function (arg) {
     var i, j, tiles = [], index, nTilesLevel,
         start, end, indexRange, source, center, changed = false, old, level,
         minLevel = (
-          m_this._options.keepLower ?
+          keepLowerAll() ?
             m_this._options.minLevel :
             Math.min(Math.max(maxLevel, m_this._options.minLevel), m_this._options.maxLevel));
     if (maxLevel < minLevel) {
@@ -723,7 +740,7 @@ var tileLayer = function (arg) {
         }
         start.x = Math.min(Math.max(start.x, 0), nTilesLevel.x - 1);
         end.x = Math.min(Math.max(end.x, 0), nTilesLevel.x - 1);
-        if (level === minLevel && m_this._options.keepLower) {
+        if (level === minLevel && keepLowerAll()) {
           start.x = 0;
           end.x = nTilesLevel.x - 1;
         }
@@ -734,7 +751,7 @@ var tileLayer = function (arg) {
         }
         start.y = Math.min(Math.max(start.y, 0), nTilesLevel.y - 1);
         end.y = Math.min(Math.max(end.y, 0), nTilesLevel.y - 1);
-        if (level === minLevel && m_this._options.keepLower) {
+        if (level === minLevel && keepLowerAll()) {
           start.y = 0;
           end.y = nTilesLevel.y - 1;
         }
@@ -939,12 +956,220 @@ var tileLayer = function (arg) {
   };
 
   /**
+   * Find the nearest already-fetched coarser ancestor tile in the cache for
+   * the given tile.
+   *
+   * @protected
+   * @param {geo.tile} tile The pending tile needing a fallback.
+   * @returns {geo.tile|null} The nearest fetched cached ancestor, or `null`.
+   */
+  this._findFallbackAncestor = function (tile) {
+    var level = tile.index.level || 0,
+        minLevel = m_this._options.minLevel,
+        ref = tile.index.reference,
+        aLevel, scale, ax, ay, ancestor, nTiles, wx, wy;
+    for (aLevel = level - 1; aLevel >= minLevel; aLevel -= 1) {
+      scale = Math.pow(2, level - aLevel);
+      ax = Math.floor(tile.index.x / scale);
+      ay = Math.floor(tile.index.y / scale);
+      ancestor = m_this._cache.get(m_this._tileHash({
+        level: aLevel, x: ax, y: ay, reference: ref
+      }), true);
+      if ((!ancestor || !ancestor.fetched()) &&
+          (m_this._options.wrapX || m_this._options.wrapY)) {
+        nTiles = m_this.tilesAtZoom(aLevel);
+        wx = m_this._options.wrapX && nTiles.x > 0 ? modulo(ax, nTiles.x) : ax;
+        wy = m_this._options.wrapY && nTiles.y > 0 ? modulo(ay, nTiles.y) : ay;
+        if (wx !== ax || wy !== ay) {
+          ancestor = m_this._cache.get(m_this._tileHash({
+            level: aLevel, x: wx, y: wy, reference: ref
+          }), true);
+        }
+      }
+      if (ancestor && ancestor.fetched()) {
+        return ancestor;
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Compute the quad bounds and top-down source image sub-rectangle for
+   * rendering a transient fallback placeholder of `tile` from `ancestor`.
+   *
+   * @protected
+   * @param {geo.tile} tile The pending target tile.
+   * @param {geo.tile} ancestor The fetched coarser ancestor tile.
+   * @returns {object|null} Object with `ul`, `ll`, `ur`, `lr`, `src`
+   *   (`{left, top, right, bottom}` in top-down image pixels), `width`,
+   *   and `height`, or `null` if the tile or ancestor has zero area.
+   */
+  this._fallbackTileGeometry = function (tile, ancestor) {
+    if (!ancestor || !ancestor.image) {
+      return null;
+    }
+    var w = ancestor.image.width,
+        h = ancestor.image.height;
+    if (!w || !h) {
+      return null;
+    }
+    var level = tile.index.level || 0,
+        aLevel = ancestor.index.level || 0,
+        d = level - aLevel;
+    if (d <= 0) {
+      return null;
+    }
+    var scale = Math.pow(2, d),
+        ax = Math.floor(tile.index.x / scale),
+        ay = Math.floor(tile.index.y / scale),
+        subX = tile.index.x - ax * scale,
+        subY = tile.index.y - ay * scale,
+        tileW = m_this._options.tileWidth,
+        tileH = m_this._options.tileHeight,
+        crop = m_this.tileCropFromBounds(tile),
+        bounds = m_this._tileBounds(tile),
+        to = m_this._tileOffset(level),
+        tOverlapLeft = tile.index.x ? tile.overlap.x : 0,
+        tOverlapTop = tile.index.y ? tile.overlap.y : 0,
+        tLeft = bounds.left + tOverlapLeft,
+        tTop = bounds.top + tOverlapTop,
+        validW = crop ? Math.max(0, Math.min(tileW, bounds.left + crop.x - tLeft)) : tileW,
+        validH = crop ? Math.max(0, Math.min(tileH, bounds.top + crop.y - tTop)) : tileH;
+    if (validW <= 0 || validH <= 0) {
+      return null;
+    }
+    var fracX = validW / tileW,
+        fracY = validH / tileH,
+        u0 = subX / scale,
+        u1 = (subX + fracX) / scale,
+        v0 = subY / scale,
+        v1 = (subY + fracY) / scale,
+        aOverlapLeft = ancestor.index.x ? ancestor.overlap.x : 0,
+        aOverlapTop = ancestor.index.y ? ancestor.overlap.y : 0,
+        aTotalW = ancestor.right - ancestor.left,
+        aTotalH = ancestor.bottom - ancestor.top,
+        scaleX = aTotalW ? w / aTotalW : 1,
+        scaleY = aTotalH ? h / aTotalH : 1,
+        tRight = tLeft + validW,
+        tBottom = tTop + validH;
+    return {
+      ul: m_this.fromLocal(m_this.fromLevel({
+        x: tLeft - to.x, y: tTop - to.y
+      }, level), 0),
+      ll: m_this.fromLocal(m_this.fromLevel({
+        x: tLeft - to.x, y: tBottom - to.y
+      }, level), 0),
+      ur: m_this.fromLocal(m_this.fromLevel({
+        x: tRight - to.x, y: tTop - to.y
+      }, level), 0),
+      lr: m_this.fromLocal(m_this.fromLevel({
+        x: tRight - to.x, y: tBottom - to.y
+      }, level), 0),
+      src: {
+        left: (aOverlapLeft + u0 * ancestor.size.x) * scaleX,
+        top: (aOverlapTop + v0 * ancestor.size.y) * scaleY,
+        right: (aOverlapLeft + u1 * ancestor.size.x) * scaleX,
+        bottom: (aOverlapTop + v1 * ancestor.size.y) * scaleY
+      },
+      width: w,
+      height: h
+    };
+  };
+
+  /* Renderer adjustments that support cropped fallback placeholders override
+   * these two methods. */
+  this._drawFallbackTile = null;
+  this._removeFallbackTile = null;
+
+  /* Renderer adjustments that draw tiles as quads can override these two
+   * methods to coalesce quad rebuilds while many tiles change in one update.
+   * `_endTileBatch` must perform any rebuild that was deferred. */
+  this._beginTileBatch = null;
+  this._endTileBatch = null;
+
+  /**
+   * Draw or update a transient fallback placeholder for a pending tile using
+   * a cached ancestor.
+   *
+   * @protected
+   * @param {geo.tile} tile The pending target tile.
+   * @param {geo.tile} ancestor The fetched coarser ancestor tile.
+   * @returns {boolean} True if a fallback placeholder is active for `tile`.
+   */
+  this._addFallbackTile = function (tile, ancestor) {
+    if (!m_this._drawFallbackTile) {
+      return false;
+    }
+    var hash = tile.toString(),
+        existing = m_this._fallbackTiles[hash];
+    if (existing && existing.ancestor === ancestor) {
+      return true;
+    }
+    if (existing) {
+      m_this._clearFallbackTile(hash);
+    }
+    if (m_this._drawFallbackTile(tile, ancestor)) {
+      m_this._fallbackTiles[hash] = {tile: tile, ancestor: ancestor};
+      return true;
+    }
+    return false;
+  };
+
+  /**
+   * Remove active tiles from finer zoom levels that lie within the footprint
+   * of the given tile.  When `keepLower` is `'fallback'`, this is called as
+   * soon as a current-level tile is drawn so that it never stacks on top of
+   * the finer tiles it replaces (which would double the opacity of
+   * semi-transparent layers until the next purge).
+   *
+   * @protected
+   * @param {geo.tile} tile The tile that was just drawn.
+   */
+  this._removeFinerActiveTiles = function (tile) {
+    var level = tile.index.level || 0;
+    Object.keys(m_this._activeTiles).forEach(function (hash) {
+      var active = m_this._activeTiles[hash],
+          activeLevel, scale;
+      if (!active || !active.index) {
+        return;
+      }
+      activeLevel = active.index.level || 0;
+      if (activeLevel <= level || active.index.reference !== tile.index.reference) {
+        return;
+      }
+      scale = Math.pow(2, activeLevel - level);
+      if (Math.floor(active.index.x / scale) === tile.index.x &&
+          Math.floor(active.index.y / scale) === tile.index.y) {
+        m_this.remove(active);
+      }
+    });
+  };
+
+  /**
+   * Remove a transient fallback placeholder for a tile if one is active.
+   *
+   * @protected
+   * @param {geo.tile|string} tileOrHash The tile or its hash string.
+   */
+  this._clearFallbackTile = function (tileOrHash) {
+    var hash = typeof tileOrHash === 'string' ? tileOrHash : tileOrHash.toString();
+    if (m_this._fallbackTiles.hasOwnProperty(hash)) {
+      delete m_this._fallbackTiles[hash];
+      if (m_this._removeFallbackTile) {
+        m_this._removeFallbackTile(hash);
+      }
+    }
+  };
+
+  /**
    * Draw the given tile on the active canvas
    *.
    * @param {geo.tile} tile The tile to draw.
    */
   this.drawTile = function (tile) {
     var hash = tile.toString();
+
+    m_this._clearFallbackTile(hash);
 
     if (m_this._activeTiles.hasOwnProperty(hash)) {
       // the tile is already drawn, move it to the top
@@ -1022,6 +1247,8 @@ var tileLayer = function (arg) {
   this.remove = function (tile) {
     var hash = tile.toString();
     var value = m_this._activeTiles[hash];
+
+    m_this._clearFallbackTile(hash);
 
     if (value instanceof Tile) {
       m_this._remove(value);
@@ -1131,6 +1358,12 @@ var tileLayer = function (arg) {
         m_this.remove(tile);
       }
     }
+    for (hash in m_this._fallbackTiles) {
+      tile = m_this._fallbackTiles[hash].tile;
+      if (m_this._canPurge(tile, bounds, zoom, zoom !== undefined)) {
+        m_this._clearFallbackTile(hash);
+      }
+    }
     return m_this;
   };
 
@@ -1147,6 +1380,10 @@ var tileLayer = function (arg) {
     for (tile in m_this._activeTiles) {
       tiles.push(m_this.remove(tile));
     }
+
+    Object.keys(m_this._fallbackTiles).forEach(function (hash) {
+      m_this._clearFallbackTile(hash);
+    });
 
     // clear out the tile coverage tree
     m_this._tileTree = {};
@@ -1355,6 +1592,31 @@ var tileLayer = function (arg) {
     // reset the tile coverage tree
     m_this._tileTree = {};
 
+    if (m_this._beginTileBatch) {
+      m_this._beginTileBatch();
+    }
+
+    var useFallback = m_this._options.keepLower === 'fallback' && !!m_this._drawFallbackTile,
+        targetLevel = Math.min(Math.max(zoom, m_this._options.minLevel), m_this._options.maxLevel),
+        pendingHashes = useFallback ? {} : null,
+        finerActiveAtTarget = null;
+    if (useFallback) {
+      for (const activeHash in m_this._activeTiles) {
+        const activeTile = m_this._activeTiles[activeHash];
+        if (activeTile.index.level > targetLevel) {
+          const scale = Math.pow(2, activeTile.index.level - targetLevel);
+          const parentHash = m_this._tileHash({
+            level: targetLevel,
+            x: Math.floor(activeTile.index.x / scale),
+            y: Math.floor(activeTile.index.y / scale),
+            reference: activeTile.index.reference
+          });
+          finerActiveAtTarget = finerActiveAtTarget || {};
+          finerActiveAtTarget[parentHash] = true;
+        }
+      }
+    }
+
     tiles.forEach(function (tile) {
       if (tile.fetched()) {
         delete m_promisedTiles[tile.toString()];
@@ -1364,7 +1626,22 @@ var tileLayer = function (arg) {
 
         // mark the tile as covered
         m_this._setTileTree(tile);
+        if (useFallback) {
+          m_this._removeFinerActiveTiles(tile);
+        }
       } else {
+        var tileHash = tile.toString();
+        if (useFallback) {
+          pendingHashes[tileHash] = true;
+          if (!m_this._activeTiles.hasOwnProperty(tileHash) &&
+              !(finerActiveAtTarget && finerActiveAtTarget[tileHash]) &&
+              (!tile.state || tile.state() !== 'rejected')) {
+            var ancestor = m_this._findFallbackAncestor(tile);
+            if (ancestor) {
+              m_this._addFallbackTile(tile, ancestor);
+            }
+          }
+        }
         if (!tile._queued) {
           tile.then(function () {
             if (m_exited) {
@@ -1376,6 +1653,7 @@ var tileLayer = function (arg) {
               /* If the tile has fallen out of the cache, don't draw it -- it
                * is untracked.  This may be an indication that a larger cache
                * should have been used. */
+              m_this._clearFallbackTile(tile);
               return;
             }
             /* Check if a tile is still desired.  Don't draw it if it
@@ -1392,6 +1670,12 @@ var tileLayer = function (arg) {
 
             // mark the tile as covered
             m_this._setTileTree(tile);
+            if (m_this._options.keepLower === 'fallback' && tile.index.level ===
+                Math.min(Math.max(zoom, m_this._options.minLevel), m_this._options.maxLevel)) {
+              m_this._removeFinerActiveTiles(tile);
+            }
+          }, function () {
+            m_this._clearFallbackTile(tile);
           });
 
           tile._queued = true;
@@ -1404,9 +1688,30 @@ var tileLayer = function (arg) {
           }
         }
         m_this.addPromise(tile);
-        m_promisedTiles[tile.toString()] = tile;
+        m_promisedTiles[tileHash] = tile;
       }
     });
+    if (useFallback) {
+      /* Remove fallback placeholders for tiles no longer pending in view. */
+      Object.keys(m_this._fallbackTiles).forEach(function (fbHash) {
+        if (!pendingHashes[fbHash]) {
+          m_this._clearFallbackTile(fbHash);
+        }
+      });
+      /* Remove all coarser active tiles.  Their visible area is now covered
+       * either by current-level tiles or by per-tile placeholders cropped
+       * from cached ancestors, so leaving them would stack semi-transparent
+       * content. */
+      Object.keys(m_this._activeTiles).forEach(function (activeHash) {
+        const activeTile = m_this._activeTiles[activeHash];
+        if (activeTile && activeTile.index.level < targetLevel) {
+          m_this.remove(activeTile);
+        }
+      });
+    }
+    if (m_this._endTileBatch) {
+      m_this._endTileBatch();
+    }
     // purge all old tiles when the new tiles are loaded (successfully or not)
     $.when.apply($, tiles)
       .done(// called on success and failure
@@ -1439,7 +1744,7 @@ var tileLayer = function (arg) {
    * @param {geo.tile} tile The tile to add.
    */
   this._setTileTree = function (tile) {
-    if (m_this._options.keepLower) {
+    if (keepLowerAll()) {
       return;
     }
     var index = tile.index;
@@ -1558,7 +1863,7 @@ var tileLayer = function (arg) {
    * @returns {boolean}
    */
   this._canPurge = function (tile, bounds, zoom, doneLoading) {
-    if (m_this._options.keepLower) {
+    if (keepLowerAll()) {
       zoom = zoom || 0;
       if (zoom < tile.index.level &&
           tile.index.level !== m_this._options.minLevel) {

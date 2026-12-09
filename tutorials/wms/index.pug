@@ -51,9 +51,10 @@ block mainTutorial
     // create a tile layer with the WMS data
     map.createLayer('osm', {
       attribution: 'Data from <a href="https://idpgis.ncep.noaa.gov/arcgis/rest/services/NWS_Observations/">NOAA</a>',
-      // the tiles are transparent, so don't keep the lower level ones; they
-      // would build up
-      keepLower: false,
+      // the tiles are transparent, so don't keep the lower level ones behind
+      // the current level; they would build up.  'fallback' still shows a
+      // cropped piece of an already-loaded coarser tile while a tile loads.
+      keepLower: 'fallback',
       // the map tile URL is generated from a function
       url: getWMSURL
     });

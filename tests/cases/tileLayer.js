@@ -6,6 +6,10 @@ describe('geo.tileLayer', function () {
   var $ = require('jquery');
   var geo = require('../test-utils').geo;
   var closeToEqual = require('../test-utils').closeToEqual;
+  var createMap = require('../test-utils').createMap;
+  var destroyMap = require('../test-utils').destroyMap;
+  var mockWebglRenderer = geo.util.mockWebglRenderer;
+  var restoreWebglRenderer = geo.util.restoreWebglRenderer;
   var _tileLayer = geo.tileLayer;
 
   /* Use html rendering for all of these tests.  Renderer specific tests
@@ -1709,5 +1713,841 @@ describe('geo.tileLayer', function () {
     l._drawTile = function () { called += 1; };
     l.drawTile(l._getTile({x: 0, y: 0, level: 0}));
     expect(called).toBe(1);
+  });
+
+  describe('keepLower: "fallback"', function () {
+    /* Helper: create a 4-quadrant colored 256x256 canvas:
+     * TL = red, TR = green, BL = blue, BR = yellow. */
+    function makeFourQuadrantCanvas(w, h) {
+      w = w || 256;
+      h = h || 256;
+      var canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgb(255, 0, 0)';
+      ctx.fillRect(0, 0, w / 2, h / 2);
+      ctx.fillStyle = 'rgb(0, 255, 0)';
+      ctx.fillRect(w / 2, 0, w / 2, h / 2);
+      ctx.fillStyle = 'rgb(0, 0, 255)';
+      ctx.fillRect(0, h / 2, w / 2, h / 2);
+      ctx.fillStyle = 'rgb(255, 255, 0)';
+      ctx.fillRect(w / 2, h / 2, w / 2, h / 2);
+      return canvas;
+    }
+
+    function makeSolidCanvas(fillStyle, w, h) {
+      w = w || 256;
+      h = h || 256;
+      var canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = fillStyle;
+      ctx.fillRect(0, 0, w, h);
+      return canvas;
+    }
+
+    /* Helper: create a controllable deferred tile for deterministic tests. */
+    function makeDeferredTile(index, size, image, overlap) {
+      var t = geo.tile({
+        index: index,
+        size: size || {x: 256, y: 256},
+        overlap: overlap || {x: 0, y: 0},
+        url: ''
+      });
+      var defer = $.Deferred();
+      t._image = image || null;
+      Object.defineProperty(t, 'image', {
+        get: function () { return t._image; },
+        set: function (img) { t._image = img; }
+      });
+      t.fetch = function () {
+        defer.promise(t);
+        return t;
+      };
+      t.resolveTile = function (img) {
+        if (img) {
+          t._image = img;
+        }
+        t._fetched = true;
+        defer.resolve(t);
+      };
+      t.rejectTile = function () {
+        defer.reject(t);
+      };
+      return t;
+    }
+
+    it('cacheSize defaults and keepLower true/false/fallback parity', function () {
+      var m = map({unitsPerPixel: 1});
+      var lTrue = geo.tileLayer({map: m, keepLower: true, url: function () { return ''; }});
+      var lFalse = geo.tileLayer({map: m, keepLower: false, url: function () { return ''; }});
+      var lFallback = geo.tileLayer({map: m, keepLower: 'fallback', url: function () { return ''; }});
+
+      expect(lTrue.cache.size).toBe(600);
+      expect(lFalse.cache.size).toBe(200);
+      expect(lFallback.cache.size).toBe(600);
+
+      // _getTiles at level 2 should only fetch level 2 for false and 'fallback',
+      // while keepLower: true fetches levels 0, 1, and 2.
+      var bds = {left: 50, right: 200, top: 50, bottom: 200};
+      var opts = {map: m, wrapX: false, wrapY: false, topDown: true, url: function () { return ''; }};
+      var tTrue = geo.tileLayer($.extend({keepLower: true}, opts))._getTiles(2, bds);
+      var tFalse = geo.tileLayer($.extend({keepLower: false}, opts))._getTiles(2, bds);
+      var tFallback = geo.tileLayer($.extend({keepLower: 'fallback'}, opts))._getTiles(2, bds);
+
+      expect(tTrue.some(function (t) { return t.index.level === 0; })).toBe(true);
+      expect(tTrue.some(function (t) { return t.index.level === 1; })).toBe(true);
+      expect(tFalse.every(function (t) { return t.index.level === 2; })).toBe(true);
+      expect(tFallback.every(function (t) { return t.index.level === 2; })).toBe(true);
+      expect(tFallback.length).toBe(tFalse.length);
+
+      // _setTileTree and _canPurge behave like keepLower: false
+      lFallback._setTileTree(lFallback._getTile({x: 0, y: 0, level: 1}));
+      expect(lFallback._getTileTree({x: 0, y: 0, level: 1})).not.toBe(null);
+
+      lFallback._isCovered = function () { return false; };
+      lFallback._outOfBounds = function () { return false; };
+      expect(lFallback._canPurge({index: {level: 0}}, {}, 1, false)).toBe(false);
+      expect(lFallback._canPurge({index: {level: 0}}, {}, 1, true)).toBe(true);
+      expect(lFallback._canPurge({index: {level: 1}}, {}, 1, true)).toBe(false);
+      expect(lFallback._canPurge({index: {level: 2}}, {}, 1, true)).toBe(true);
+    });
+
+    it('_findFallbackAncestor finds z-1, z-2, wrapped, and respects reference', function () {
+      var l = geo.tileLayer({
+        map: map({unitsPerPixel: 1}),
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 4,
+        wrapX: true,
+        wrapY: false,
+        url: function () { return ''; }
+      });
+      var ref = l.reference;
+      var t0 = makeDeferredTile({level: 0, x: 0, y: 0, reference: ref});
+      var t1Pending = makeDeferredTile({level: 1, x: 0, y: 0, reference: ref});
+      var t1Fetched = makeDeferredTile({level: 1, x: 1, y: 0, reference: ref});
+      var t2ChildOfPending = makeDeferredTile({level: 2, x: 1, y: 1, reference: ref});
+      var t2ChildOfFetched = makeDeferredTile({level: 2, x: 3, y: 1, reference: ref});
+
+      // Empty cache -> null
+      expect(l._findFallbackAncestor(t2ChildOfPending)).toBe(null);
+      // At minLevel -> null
+      expect(l._findFallbackAncestor(t0)).toBe(null);
+
+      t0.resolveTile(makeFourQuadrantCanvas());
+      l.cache.add(t0);
+      l.cache.add(t1Pending); // unfetched!
+      t1Fetched.resolveTile(makeFourQuadrantCanvas());
+      l.cache.add(t1Fetched);
+
+      // Skips unfetched z-1 tile and returns fetched z-2 grandparent
+      expect(l._findFallbackAncestor(t2ChildOfPending)).toBe(t0);
+      // Returns nearest fetched z-1 parent when available
+      expect(l._findFallbackAncestor(t2ChildOfFetched)).toBe(t1Fetched);
+
+      // Respects wrapX for negative and wrapped x indices
+      var t1WrappedNeg = makeDeferredTile({level: 1, x: -1, y: 0, reference: ref});
+      expect(l._findFallbackAncestor(t1WrappedNeg)).toBe(t0);
+      var t1WrappedPos = makeDeferredTile({level: 1, x: 2, y: 0, reference: ref});
+      expect(l._findFallbackAncestor(t1WrappedPos)).toBe(t0);
+
+      // Respects reference (different reference -> null)
+      var t2OtherRef = makeDeferredTile({level: 2, x: 3, y: 1, reference: 'other_ref'});
+      expect(l._findFallbackAncestor(t2OtherRef)).toBe(null);
+    });
+
+    it('_fallbackTileGeometry handles z-1, z-2, and tilesMaxBounds edge cropping', function () {
+      var l = geo.tileLayer({
+        map: map({unitsPerPixel: 1}),
+        keepLower: 'fallback',
+        topDown: true,
+        wrapX: false,
+        wrapY: false,
+        tileWidth: 256,
+        tileHeight: 256,
+        tilesMaxBounds: function (level) {
+          if (level === 1) {
+            return {x: 300, y: 200};
+          }
+          if (level === 2) {
+            return {x: 600, y: 400};
+          }
+          return {x: 150, y: 100};
+        },
+        url: function () { return ''; }
+      });
+      var img = makeFourQuadrantCanvas(256, 256);
+      var a0 = makeDeferredTile({level: 0, x: 0, y: 0}, {x: 256, y: 256}, img);
+      a0.resolveTile();
+
+      // Full tile (1, 0, 0) cropped vertically to y=200
+      var t100 = makeDeferredTile({level: 1, x: 0, y: 0});
+      var g100 = l._fallbackTileGeometry(t100, a0);
+      expect(g100.src).toEqual({left: 0, top: 0, right: 128, bottom: 100});
+      expect(g100.ul.x).toBeCloseTo(0);
+      expect(g100.ul.y).toBeCloseTo(0);
+      expect(g100.lr.x).toBeCloseTo(128);
+      expect(g100.lr.y).toBeCloseTo(100);
+
+      // Edge tile (1, 1, 0) cropped to x=44, y=200 (level-1 pixels [256..300] x [0..200])
+      var t110 = makeDeferredTile({level: 1, x: 1, y: 0});
+      var g110 = l._fallbackTileGeometry(t110, a0);
+      expect(g110.src.left).toBeCloseTo(128);
+      expect(g110.src.top).toBeCloseTo(0);
+      expect(g110.src.right).toBeCloseTo(150);
+      expect(g110.src.bottom).toBeCloseTo(100);
+      expect(g110.ul.x).toBeCloseTo(128);
+      expect(g110.lr.x).toBeCloseTo(150);
+      expect(g110.ul.y).toBeCloseTo(0);
+      expect(g110.lr.y).toBeCloseTo(100);
+
+      // Tile completely outside tilesMaxBounds (1, 0, 1: y starts at 256 > 200) -> null
+      var t101 = makeDeferredTile({level: 1, x: 0, y: 1});
+      expect(l._fallbackTileGeometry(t101, a0)).toBe(null);
+
+      // Grandparent (z-2): tile (2, 1, 1) within 600x400 -> x in [256..512], y in [256..400]
+      var t211 = makeDeferredTile({level: 2, x: 1, y: 1});
+      var g211 = l._fallbackTileGeometry(t211, a0);
+      expect(g211.src.left).toBeCloseTo(64);
+      expect(g211.src.right).toBeCloseTo(128);
+      expect(g211.src.top).toBeCloseTo(64);
+      expect(g211.src.bottom).toBeCloseTo(100);
+    });
+
+    it('WebGL renderer fallback lifecycle, crop Y-flip, zOffset, and cleanup', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var fetchedIndices = [];
+      var createdTiles = {};
+      var ancestorCanvas = makeFourQuadrantCanvas(256, 256);
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 3,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        fetchedIndices.push(key);
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+
+      // Load zoom 0 tile (0, 0, 0)
+      layer._update();
+      expect(fetchedIndices).toEqual(['0_0_0']);
+      createdTiles['0_0_0'].resolveTile(ancestorCanvas);
+      var quadFeature = layer.features()[0];
+      expect(quadFeature.data().length).toBe(1);
+      expect(Object.keys(layer.activeTiles).length).toBe(1);
+
+      // Verify single-level zOffset on WebGL keepLower: 'fallback' (matches keepLower: false)
+      var depthBits = layer.renderer().contextRenderer().m_depthBits || 16;
+      var expectedZOffset = 1 * Math.pow(2, -depthBits) * _tileLayer._zOffsetMultiple;
+      expect(quadFeature.data()[0].zOffset).toBeCloseTo(expectedZOffset, 12);
+
+      // Zoom to level 1 (showing all 4 tiles: (1,0,0), (1,1,0), (1,0,1), (1,1,1))
+      fetchedIndices = [];
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+
+      // Zero extra fetches for level 0; only level 1 tiles requested
+      expect(fetchedIndices.length).toBe(4);
+      expect(fetchedIndices.every(function (k) { return k.indexOf('1_') === 0; })).toBe(true);
+
+      // Coarser active tile (0,0,0) was removed so it never overlaps fallbacks;
+      // 4 fallback quads are drawn in quadFeature.data()
+      expect(Object.keys(layer.activeTiles).length).toBe(0);
+      expect(Object.keys(layer._fallbackTiles).length).toBe(4);
+      expect(quadFeature.data().length).toBe(4);
+
+      // Verify WebGL bottom-up crop values for all 4 quadrants and texture reuse
+      var quadsByCrop = {};
+      quadFeature.data().forEach(function (q) {
+        expect(q.image).toBe(ancestorCanvas);
+        expect(q.crop.x).toBeUndefined();
+        expect(q.crop.y).toBeUndefined();
+        expect(q.zOffset).toBeCloseTo(expectedZOffset, 12);
+        var key = [q.crop.left, q.crop.top, q.crop.right, q.crop.bottom].join(',');
+        quadsByCrop[key] = true;
+      });
+      // Top-left (1,0,0) -> WebGL top=128, bottom=256
+      expect(quadsByCrop['0,128,128,256']).toBe(true);
+      // Top-right (1,1,0) -> WebGL top=128, bottom=256
+      expect(quadsByCrop['128,128,256,256']).toBe(true);
+      // Bottom-left (1,0,1) -> WebGL top=0, bottom=128
+      expect(quadsByCrop['0,0,128,128']).toBe(true);
+      // Bottom-right (1,1,1) -> WebGL top=0, bottom=128
+      expect(quadsByCrop['128,0,256,128']).toBe(true);
+
+      // Resolve (1,0,0) -> its fallback is immediately removed before real tile is drawn
+      var cyanCanvas = makeSolidCanvas('rgba(0, 255, 255, 0.5)');
+      createdTiles['1_0_0'].resolveTile(cyanCanvas);
+      expect(Object.keys(layer.activeTiles).length).toBe(1);
+      expect(Object.keys(layer._fallbackTiles).length).toBe(3);
+      expect(quadFeature.data().length).toBe(4);
+      expect(quadFeature.data().filter(function (q) { return q.image === cyanCanvas; }).length).toBe(1);
+
+      // Reject (1,1,0) -> its fallback is immediately removed
+      createdTiles['1_1_0'].rejectTile();
+      expect(Object.keys(layer._fallbackTiles).length).toBe(2);
+      expect(quadFeature.data().length).toBe(3);
+
+      // Zoom to level 2 at top-right area (x in [128..256], y in [0..128]) where
+      // level-1 parent (1,1,0) is NOT fetched -> falls back to level-0 grandparent!
+      fetchedIndices = [];
+      m.zoom(2);
+      m.center({x: 192, y: 64});
+      layer._update();
+      expect(fetchedIndices.every(function (k) { return k.indexOf('2_') === 0; })).toBe(true);
+      // Stale level-1 fallbacks were removed and replaced by level-2 fallbacks from (0,0,0)
+      Object.keys(layer._fallbackTiles).forEach(function (h) {
+        expect(layer._fallbackTiles[h].tile.index.level).toBe(2);
+        expect(layer._fallbackTiles[h].ancestor).toBe(createdTiles['0_0_0']);
+      });
+
+      // Pan completely out of bounds -> stale fallbacks immediately removed
+      m.center({x: 5000, y: 5000});
+      layer._update();
+      expect(Object.keys(layer._fallbackTiles).length).toBe(0);
+      expect(quadFeature.data().length).toBe(0);
+
+      // Pan back to draw fallbacks again, then test clear(), reset(), and _exit()
+      m.center({x: 192, y: 64});
+      layer._update();
+      expect(Object.keys(layer._fallbackTiles).length).toBeGreaterThan(0);
+
+      layer.clear();
+      expect(Object.keys(layer._fallbackTiles).length).toBe(0);
+      expect(quadFeature.data().length).toBe(0);
+      expect(layer.cache.length).toBeGreaterThan(0);
+
+      layer._update();
+      expect(Object.keys(layer._fallbackTiles).length).toBeGreaterThan(0);
+
+      layer.reset();
+      expect(Object.keys(layer._fallbackTiles).length).toBe(0);
+      expect(quadFeature.data().length).toBe(0);
+      expect(layer.cache.length).toBe(0);
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
+
+    it('Canvas renderer draws accurate 4-quadrant fallback pixels and removes on resolve', function (done) {
+      var m = createMap({
+        gcs: '+proj=longlat +axis=enu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var ancestorCanvas = makeFourQuadrantCanvas(256, 256);
+      var layer = m.createLayer('osm', {
+        renderer: 'canvas',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: false,
+        nearestPixel: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+
+      function readPixel(x, y) {
+        var ctx = layer.canvas().get(0).getContext('2d');
+        return Array.prototype.slice.call(ctx.getImageData(x, y, 1, 1).data);
+      }
+
+      // Load zoom 0 tile
+      layer._update();
+      createdTiles['0_0_0'].resolveTile(ancestorCanvas);
+      m.draw();
+
+      // Zoom to level 1 (all 4 children pending -> 4 cropped fallbacks from ancestorCanvas)
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      layer.renderer()._renderFrame();
+
+      expect(Object.keys(layer._fallbackTiles).length).toBe(4);
+      expect(Object.keys(layer.activeTiles).length).toBe(0);
+
+      // Verify canvas top-down crop orientation by reading rendered quadrant pixels
+      // TL = red, TR = green, BL = blue, BR = yellow
+      expect(readPixel(64, 64)).toEqual([255, 0, 0, 255]);
+      expect(readPixel(192, 64)).toEqual([0, 255, 0, 255]);
+      expect(readPixel(64, 192)).toEqual([0, 0, 255, 255]);
+      expect(readPixel(192, 192)).toEqual([255, 255, 0, 255]);
+
+      // Resolve TL tile (1,0,0) with semi-transparent cyan (alpha ~0.5);
+      // verify RED fallback is completely gone (zero red bleed-through!)
+      createdTiles['1_0_0'].resolveTile(makeSolidCanvas('rgba(0, 255, 255, 0.5)'));
+      layer.renderer()._renderFrame();
+
+      var tlPixel = readPixel(64, 64);
+      expect(tlPixel[0]).toBe(0); // NO red halo bleed-through!
+      expect(tlPixel[1]).toBe(255);
+      expect(tlPixel[2]).toBe(255);
+      expect(tlPixel[3]).toBeGreaterThan(100);
+      expect(tlPixel[3]).toBeLessThan(160);
+      // Other 3 quadrants still show their exact fallback colors
+      expect(readPixel(192, 64)).toEqual([0, 255, 0, 255]);
+      expect(readPixel(64, 192)).toEqual([0, 0, 255, 255]);
+      expect(readPixel(192, 192)).toEqual([255, 255, 0, 255]);
+
+      // Verify _exit cleans up without error
+      destroyMap();
+      done();
+    });
+
+    it('Canvas renderer respects tilesMaxBounds edge cropping on fallback quads', function () {
+      var m = createMap({
+        gcs: '+proj=longlat +axis=enu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var ancestorCanvas = makeFourQuadrantCanvas(256, 256);
+      var layer = m.createLayer('osm', {
+        renderer: 'canvas',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 1,
+        wrapX: false,
+        wrapY: false,
+        topDown: false,
+        nearestPixel: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        tilesMaxBounds: function (level) {
+          return level === 1 ? {x: 384, y: 192} : {x: 192, y: 96};
+        },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+
+      layer._update();
+      createdTiles['0_0_0'].resolveTile(ancestorCanvas);
+
+      // Zoom to level 1: tilesMaxBounds(1) = 384x192 (in level-0 coords: 192x96).
+      // Center at (128, 128) at zoom 1 shows level-0 [64..192] x [64..192],
+      // i.e. level-1 [128..384] x [128..384] -> valid image ends at display y=64 (level-1 y=192).
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      layer.renderer()._renderFrame();
+
+      var ctx = layer.canvas().get(0).getContext('2d');
+      // Inside valid top-left tile (display (32, 32) -> level-1 (160, 160)) -> RED
+      expect(Array.prototype.slice.call(ctx.getImageData(32, 32, 1, 1).data)).toEqual([255, 0, 0, 255]);
+      // Inside valid top-right edge tile (display (160, 32) -> level-1 (288, 160)) -> GREEN
+      expect(Array.prototype.slice.call(ctx.getImageData(160, 32, 1, 1).data)).toEqual([0, 255, 0, 255]);
+      // Below tilesMaxBounds y=192 (display (160, 128) -> level-1 (288, 256)) -> transparent!
+      expect(Array.prototype.slice.call(ctx.getImageData(160, 128, 1, 1).data)).toEqual([0, 0, 0, 0]);
+
+      destroyMap();
+    });
+
+    it('DOM and SVG renderers gracefully no-op fallback drawing', function () {
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var svgLayer = m.createLayer('osm', {
+        renderer: 'svg',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      var domLayer = _tileLayer({
+        map: m,
+        renderer: null,
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      domLayer._init();
+
+      expect(svgLayer._drawFallbackTile).toBe(null);
+      expect(domLayer._drawFallbackTile).toBe(null);
+      expect(svgLayer._addFallbackTile(makeDeferredTile({level: 1, x: 0, y: 0}), makeDeferredTile({level: 0, x: 0, y: 0}))).toBe(false);
+      expect(domLayer._addFallbackTile(makeDeferredTile({level: 1, x: 0, y: 0}), makeDeferredTile({level: 0, x: 0, y: 0}))).toBe(false);
+
+      domLayer._exit();
+      destroyMap();
+    });
+
+    it('Zooming out with active finer tiles does not draw overlapping coarser fallback', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var ancestorCanvas = makeFourQuadrantCanvas(256, 256);
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+
+      // Cache level 0
+      layer._update();
+      createdTiles['0_0_0'].resolveTile(ancestorCanvas);
+
+      // Jump straight to zoom 2 at top-left (x in [0..64], y in [0..64]) and resolve (2,0,0)
+      m.zoom(2);
+      m.center({x: 32, y: 32});
+      layer._update();
+      createdTiles['2_0_0'].resolveTile(makeSolidCanvas('rgb(0, 255, 255)'));
+      expect(Object.keys(layer.activeTiles)).toEqual([createdTiles['2_0_0'].toString()]);
+
+      // Now zoom OUT to level 1 (showing (1,0,0) which has active level-2 child (2,0,0),
+      // plus (1,1,0), (1,0,1), (1,1,1) which do NOT have active level-2 children)
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+
+      // (1,0,0) must NOT get a fallback (to avoid double-alpha over active (2,0,0)),
+      // while the other 3 uncached level-1 tiles DO get fallbacks from (0,0,0)!
+      expect(layer._fallbackTiles[createdTiles['1_0_0'].toString()]).toBeUndefined();
+      expect(layer._fallbackTiles[createdTiles['1_1_0'].toString()]).toBeDefined();
+      expect(layer._fallbackTiles[createdTiles['1_0_1'].toString()]).toBeDefined();
+      expect(layer._fallbackTiles[createdTiles['1_1_1'].toString()]).toBeDefined();
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
+
+    it('Fallback mode removes finer active tiles as soon as a current-level tile is drawn', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 2,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 3,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      function hashes(keys) {
+        return keys.map(function (k) { return createdTiles[k].toString(); }).sort();
+      }
+      function resolveAll(keys) {
+        keys.forEach(function (k) {
+          createdTiles[k].resolveTile(makeSolidCanvas('rgba(0, 255, 255, 0.5)'));
+        });
+      }
+      layer.reset();
+      var quadFeature = layer.features()[0];
+
+      // Load the four level-2 tiles in view
+      layer._update();
+      expect(Object.keys(createdTiles).sort()).toEqual(['2_1_1', '2_1_2', '2_2_1', '2_2_2']);
+      resolveAll(['2_1_1', '2_1_2', '2_2_1', '2_2_2']);
+      expect(Object.keys(layer.activeTiles).length).toBe(4);
+
+      // Zoom out.  No coarser ancestor is cached and finer tiles are active,
+      // so nothing is drawn as a placeholder and the finer tiles stay.
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['2_1_1', '2_1_2', '2_2_1', '2_2_2']));
+      expect(Object.keys(layer._fallbackTiles).length).toBe(0);
+
+      // As each level-1 tile arrives, the level-2 tile inside it is removed
+      // at once rather than waiting for all level-1 tiles to load.
+      resolveAll(['1_0_0']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '2_1_2', '2_2_1', '2_2_2']));
+      expect(quadFeature.data().length).toBe(4);
+      resolveAll(['1_1_1']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '1_1_1', '2_1_2', '2_2_1']));
+      resolveAll(['1_1_0', '1_0_1']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '1_0_1', '1_1_0', '1_1_1']));
+      expect(quadFeature.data().length).toBe(4);
+
+      // Cached current-level tiles that _update draws directly also displace
+      // the finer tiles immediately.
+      m.zoom(2);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['2_1_1', '2_1_2', '2_2_1', '2_2_2']));
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '1_0_1', '1_1_0', '1_1_1']));
+      expect(quadFeature.data().length).toBe(4);
+
+      // A tile that arrives for a level that is no longer current must not
+      // displace current-level tiles.  Reset so the level-1 tiles are
+      // requested afresh and remain pending.
+      layer.reset();
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(createdTiles['1_0_0'].fetched()).toBe(false);
+      m.zoom(2);
+      m.center({x: 128, y: 128});
+      layer._update();
+      resolveAll(['2_1_1', '2_1_2', '2_2_1', '2_2_2']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['2_1_1', '2_1_2', '2_2_1', '2_2_2']));
+      resolveAll(['1_0_0']);
+      expect(Object.keys(layer.activeTiles).length).toBe(5);
+      expect(layer.activeTiles[createdTiles['2_1_1'].toString()]).toBeDefined();
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
+
+    it('Quad rebuilds are batched while tiles change in one update', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+      layer._update();
+      createdTiles['0_0_0'].resolveTile(makeFourQuadrantCanvas(256, 256));
+      var quadFeature = layer.features()[0];
+      spyOn(quadFeature, 'data').and.callThrough();
+      /* Only calls that set data are rebuilds; the feature's own update
+       * reads the data back through the same method. */
+      function rebuilds() {
+        return quadFeature.data.calls.allArgs().filter(function (args) {
+          return args.length > 0;
+        }).length;
+      }
+      var batches = 0, origEnd = layer._endTileBatch;
+      layer._endTileBatch = function () {
+        batches += 1;
+        return origEnd.apply(this, arguments);
+      };
+
+      // Zooming in removes the coarser tile and adds four placeholders, but
+      // each update pass rebuilds the quads at most once.
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(batches).toBeGreaterThan(0);
+      expect(rebuilds()).toBeGreaterThan(0);
+      expect(rebuilds()).toBeLessThanOrEqual(batches);
+      expect(Object.keys(layer._fallbackTiles).length).toBe(4);
+      expect(quadFeature.data().length).toBe(4);
+
+      // Outside of an update, each change is applied immediately: removing
+      // the placeholder and drawing the tile are two rebuilds.
+      quadFeature.data.calls.reset();
+      createdTiles['1_0_0'].resolveTile(makeSolidCanvas('rgb(0, 255, 255)'));
+      expect(rebuilds()).toBe(2);
+
+      // An explicit batch defers the rebuild until it ends.
+      quadFeature.data.calls.reset();
+      layer._beginTileBatch();
+      createdTiles['1_1_0'].resolveTile(makeSolidCanvas('rgb(0, 255, 255)'));
+      expect(rebuilds()).toBe(0);
+      origEnd();
+      expect(rebuilds()).toBe(1);
+      // Ending a batch with nothing pending does not rebuild.
+      origEnd();
+      expect(rebuilds()).toBe(1);
+      expect(quadFeature.data().length).toBe(4);
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
+
+    it('Fallback geometry guards, placeholder replacement, and purge', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+      layer._update();
+      var root = createdTiles['0_0_0'];
+      root.resolveTile(makeFourQuadrantCanvas(256, 256));
+      var quadFeature = layer.features()[0];
+      expect(quadFeature.data().length).toBe(1);
+
+      var child = layer._getTile({level: 1, x: 0, y: 0});
+      expect(layer._fallbackTileGeometry(child, null)).toBe(null);
+      expect(layer._fallbackTileGeometry(child, {image: {width: 0, height: 0}})).toBe(null);
+      expect(layer._fallbackTileGeometry(root, root)).toBe(null);
+
+      // Adding the same placeholder again is a no-op; a different ancestor
+      // replaces it.
+      child.resolveTile(makeSolidCanvas('rgb(255, 0, 255)'));
+      var grandchild = layer._getTile({level: 2, x: 0, y: 0});
+      expect(layer._addFallbackTile(grandchild, root)).toBe(true);
+      expect(layer._fallbackTiles[grandchild.toString()].ancestor).toBe(root);
+      expect(layer._addFallbackTile(grandchild, root)).toBe(true);
+      expect(quadFeature.data().length).toBe(2);
+      expect(layer._addFallbackTile(grandchild, child)).toBe(true);
+      expect(layer._fallbackTiles[grandchild.toString()].ancestor).toBe(child);
+      expect(quadFeature.data().length).toBe(2);
+      expect(quadFeature.data()[1].image).toBe(child.image);
+
+      // Removing an unknown placeholder is harmless.
+      layer._removeFallbackTile('not_a_tile');
+      expect(quadFeature.data().length).toBe(2);
+
+      // _purge removes placeholders that _canPurge rejects.
+      var origCanPurge = layer._canPurge;
+      layer._canPurge = function (tile) { return tile === grandchild; };
+      layer._purge(2, true);
+      layer._canPurge = origCanPurge;
+      expect(layer._fallbackTiles[grandchild.toString()]).toBeUndefined();
+      expect(quadFeature.data().length).toBe(1);
+      expect(Object.keys(layer.activeTiles).length).toBe(1);
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
   });
 });

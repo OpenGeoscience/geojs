@@ -9,8 +9,11 @@ $(function () {
     center: {x: -98.0, y: 39.5}
   });
 
-  // Add an OSM layer with a WMS server as the source of its titles
-  var wms = map.createLayer('osm', {keepLower: false, attribution: null});
+  // Add an OSM layer with a WMS server as the source of its tiles.  The
+  // tiles are semi-transparent, so lower zoom level tiles must not be kept
+  // behind the current level (they would build up); 'fallback' instead shows
+  // a cropped piece of an already-loaded coarser tile while a tile loads.
+  var wms = map.createLayer('osm', {keepLower: 'fallback', attribution: null});
 
   var projection = 'EPSG:3857';
 
