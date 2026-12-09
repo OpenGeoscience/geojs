@@ -39,7 +39,9 @@ var util = require('./util');
  *   zoom level tiles stacked behind loaded tiles (avoiding halos on
  *   semi-transparent layers), but temporarily display a cropped region of
  *   the nearest already-cached coarser ancestor tile while a current-level
- *   tile is still loading.
+ *   tile is still loading.  Placeholders cover each tile's core area, so
+ *   layers that use `tileOverlap` can briefly draw the overlap strip twice
+ *   where a loaded tile adjoins a placeholder.
  * @property {boolean} [wrapX=true] Wrap in the x-direction.
  * @property {boolean} [wrapY=false] Wrap in the y-direction.
  * @property {string|Function} [url=null] A function taking the current tile
@@ -1079,6 +1081,12 @@ var tileLayer = function (arg) {
   this._drawFallbackTile = null;
   this._removeFallbackTile = null;
 
+  /* Renderer adjustments that draw tiles as quads can override these two
+   * methods to coalesce quad rebuilds while many tiles change in one update.
+   * `_endTileBatch` must perform any rebuild that was deferred. */
+  this._beginTileBatch = null;
+  this._endTileBatch = null;
+
   /**
    * Draw or update a transient fallback placeholder for a pending tile using
    * a cached ancestor.
@@ -1105,6 +1113,36 @@ var tileLayer = function (arg) {
       return true;
     }
     return false;
+  };
+
+  /**
+   * Remove active tiles from finer zoom levels that lie within the footprint
+   * of the given tile.  When `keepLower` is `'fallback'`, this is called as
+   * soon as a current-level tile is drawn so that it never stacks on top of
+   * the finer tiles it replaces (which would double the opacity of
+   * semi-transparent layers until the next purge).
+   *
+   * @protected
+   * @param {geo.tile} tile The tile that was just drawn.
+   */
+  this._removeFinerActiveTiles = function (tile) {
+    var level = tile.index.level || 0;
+    Object.keys(m_this._activeTiles).forEach(function (hash) {
+      var active = m_this._activeTiles[hash],
+          activeLevel, scale;
+      if (!active || !active.index) {
+        return;
+      }
+      activeLevel = active.index.level || 0;
+      if (activeLevel <= level || active.index.reference !== tile.index.reference) {
+        return;
+      }
+      scale = Math.pow(2, activeLevel - level);
+      if (Math.floor(active.index.x / scale) === tile.index.x &&
+          Math.floor(active.index.y / scale) === tile.index.y) {
+        m_this.remove(active);
+      }
+    });
   };
 
   /**
@@ -1554,6 +1592,10 @@ var tileLayer = function (arg) {
     // reset the tile coverage tree
     m_this._tileTree = {};
 
+    if (m_this._beginTileBatch) {
+      m_this._beginTileBatch();
+    }
+
     var useFallback = m_this._options.keepLower === 'fallback' && !!m_this._drawFallbackTile,
         targetLevel = Math.min(Math.max(zoom, m_this._options.minLevel), m_this._options.maxLevel),
         pendingHashes = useFallback ? {} : null,
@@ -1584,6 +1626,9 @@ var tileLayer = function (arg) {
 
         // mark the tile as covered
         m_this._setTileTree(tile);
+        if (useFallback) {
+          m_this._removeFinerActiveTiles(tile);
+        }
       } else {
         var tileHash = tile.toString();
         if (useFallback) {
@@ -1625,6 +1670,10 @@ var tileLayer = function (arg) {
 
             // mark the tile as covered
             m_this._setTileTree(tile);
+            if (m_this._options.keepLower === 'fallback' && tile.index.level ===
+                Math.min(Math.max(zoom, m_this._options.minLevel), m_this._options.maxLevel)) {
+              m_this._removeFinerActiveTiles(tile);
+            }
           }, function () {
             m_this._clearFallbackTile(tile);
           });
@@ -1649,16 +1698,19 @@ var tileLayer = function (arg) {
           m_this._clearFallbackTile(fbHash);
         }
       });
-      /* Remove coarser active tiles from lower zoom levels so they do not
-       * overlap with newly drawn tiles or per-tile fallbacks on
-       * semi-transparent layers. */
+      /* Remove all coarser active tiles.  Their visible area is now covered
+       * either by current-level tiles or by per-tile placeholders cropped
+       * from cached ancestors, so leaving them would stack semi-transparent
+       * content. */
       Object.keys(m_this._activeTiles).forEach(function (activeHash) {
         const activeTile = m_this._activeTiles[activeHash];
-        if (activeTile && activeTile.index.level < targetLevel &&
-            (activeTile === m_this._cache.get(activeHash, true) || m_this._isCovered(activeTile))) {
+        if (activeTile && activeTile.index.level < targetLevel) {
           m_this.remove(activeTile);
         }
       });
+    }
+    if (m_this._endTileBatch) {
+      m_this._endTileBatch();
     }
     // purge all old tiles when the new tiles are loaded (successfully or not)
     $.when.apply($, tiles)

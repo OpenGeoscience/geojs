@@ -2297,5 +2297,257 @@ describe('geo.tileLayer', function () {
       destroyMap();
       restoreWebglRenderer();
     });
+
+    it('Fallback mode removes finer active tiles as soon as a current-level tile is drawn', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 2,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 3,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      function hashes(keys) {
+        return keys.map(function (k) { return createdTiles[k].toString(); }).sort();
+      }
+      function resolveAll(keys) {
+        keys.forEach(function (k) {
+          createdTiles[k].resolveTile(makeSolidCanvas('rgba(0, 255, 255, 0.5)'));
+        });
+      }
+      layer.reset();
+      var quadFeature = layer.features()[0];
+
+      // Load the four level-2 tiles in view
+      layer._update();
+      expect(Object.keys(createdTiles).sort()).toEqual(['2_1_1', '2_1_2', '2_2_1', '2_2_2']);
+      resolveAll(['2_1_1', '2_1_2', '2_2_1', '2_2_2']);
+      expect(Object.keys(layer.activeTiles).length).toBe(4);
+
+      // Zoom out.  No coarser ancestor is cached and finer tiles are active,
+      // so nothing is drawn as a placeholder and the finer tiles stay.
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['2_1_1', '2_1_2', '2_2_1', '2_2_2']));
+      expect(Object.keys(layer._fallbackTiles).length).toBe(0);
+
+      // As each level-1 tile arrives, the level-2 tile inside it is removed
+      // at once rather than waiting for all level-1 tiles to load.
+      resolveAll(['1_0_0']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '2_1_2', '2_2_1', '2_2_2']));
+      expect(quadFeature.data().length).toBe(4);
+      resolveAll(['1_1_1']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '1_1_1', '2_1_2', '2_2_1']));
+      resolveAll(['1_1_0', '1_0_1']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '1_0_1', '1_1_0', '1_1_1']));
+      expect(quadFeature.data().length).toBe(4);
+
+      // Cached current-level tiles that _update draws directly also displace
+      // the finer tiles immediately.
+      m.zoom(2);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['2_1_1', '2_1_2', '2_2_1', '2_2_2']));
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['1_0_0', '1_0_1', '1_1_0', '1_1_1']));
+      expect(quadFeature.data().length).toBe(4);
+
+      // A tile that arrives for a level that is no longer current must not
+      // displace current-level tiles.  Reset so the level-1 tiles are
+      // requested afresh and remain pending.
+      layer.reset();
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(createdTiles['1_0_0'].fetched()).toBe(false);
+      m.zoom(2);
+      m.center({x: 128, y: 128});
+      layer._update();
+      resolveAll(['2_1_1', '2_1_2', '2_2_1', '2_2_2']);
+      expect(Object.keys(layer.activeTiles).sort()).toEqual(hashes(['2_1_1', '2_1_2', '2_2_1', '2_2_2']));
+      resolveAll(['1_0_0']);
+      expect(Object.keys(layer.activeTiles).length).toBe(5);
+      expect(layer.activeTiles[createdTiles['2_1_1'].toString()]).toBeDefined();
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
+
+    it('Quad rebuilds are batched while tiles change in one update', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+      layer._update();
+      createdTiles['0_0_0'].resolveTile(makeFourQuadrantCanvas(256, 256));
+      var quadFeature = layer.features()[0];
+      spyOn(quadFeature, 'data').and.callThrough();
+      /* Only calls that set data are rebuilds; the feature's own update
+       * reads the data back through the same method. */
+      function rebuilds() {
+        return quadFeature.data.calls.allArgs().filter(function (args) {
+          return args.length > 0;
+        }).length;
+      }
+      var batches = 0, origEnd = layer._endTileBatch;
+      layer._endTileBatch = function () {
+        batches += 1;
+        return origEnd.apply(this, arguments);
+      };
+
+      // Zooming in removes the coarser tile and adds four placeholders, but
+      // each update pass rebuilds the quads at most once.
+      m.zoom(1);
+      m.center({x: 128, y: 128});
+      layer._update();
+      expect(batches).toBeGreaterThan(0);
+      expect(rebuilds()).toBeGreaterThan(0);
+      expect(rebuilds()).toBeLessThanOrEqual(batches);
+      expect(Object.keys(layer._fallbackTiles).length).toBe(4);
+      expect(quadFeature.data().length).toBe(4);
+
+      // Outside of an update, each change is applied immediately: removing
+      // the placeholder and drawing the tile are two rebuilds.
+      quadFeature.data.calls.reset();
+      createdTiles['1_0_0'].resolveTile(makeSolidCanvas('rgb(0, 255, 255)'));
+      expect(rebuilds()).toBe(2);
+
+      // An explicit batch defers the rebuild until it ends.
+      quadFeature.data.calls.reset();
+      layer._beginTileBatch();
+      createdTiles['1_1_0'].resolveTile(makeSolidCanvas('rgb(0, 255, 255)'));
+      expect(rebuilds()).toBe(0);
+      origEnd();
+      expect(rebuilds()).toBe(1);
+      // Ending a batch with nothing pending does not rebuild.
+      origEnd();
+      expect(rebuilds()).toBe(1);
+      expect(quadFeature.data().length).toBe(4);
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
+
+    it('Fallback geometry guards, placeholder replacement, and purge', function () {
+      mockWebglRenderer();
+      var m = createMap({
+        gcs: '+proj=longlat +axis=esu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 0,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      }, {width: '256px', height: '256px'});
+      var createdTiles = {};
+      var layer = m.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 2,
+        wrapX: false,
+        wrapY: false,
+        topDown: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index, {x: 256, y: 256});
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+      layer._update();
+      var root = createdTiles['0_0_0'];
+      root.resolveTile(makeFourQuadrantCanvas(256, 256));
+      var quadFeature = layer.features()[0];
+      expect(quadFeature.data().length).toBe(1);
+
+      var child = layer._getTile({level: 1, x: 0, y: 0});
+      expect(layer._fallbackTileGeometry(child, null)).toBe(null);
+      expect(layer._fallbackTileGeometry(child, {image: {width: 0, height: 0}})).toBe(null);
+      expect(layer._fallbackTileGeometry(root, root)).toBe(null);
+
+      // Adding the same placeholder again is a no-op; a different ancestor
+      // replaces it.
+      child.resolveTile(makeSolidCanvas('rgb(255, 0, 255)'));
+      var grandchild = layer._getTile({level: 2, x: 0, y: 0});
+      expect(layer._addFallbackTile(grandchild, root)).toBe(true);
+      expect(layer._fallbackTiles[grandchild.toString()].ancestor).toBe(root);
+      expect(layer._addFallbackTile(grandchild, root)).toBe(true);
+      expect(quadFeature.data().length).toBe(2);
+      expect(layer._addFallbackTile(grandchild, child)).toBe(true);
+      expect(layer._fallbackTiles[grandchild.toString()].ancestor).toBe(child);
+      expect(quadFeature.data().length).toBe(2);
+      expect(quadFeature.data()[1].image).toBe(child.image);
+
+      // Removing an unknown placeholder is harmless.
+      layer._removeFallbackTile('not_a_tile');
+      expect(quadFeature.data().length).toBe(2);
+
+      // _purge removes placeholders that _canPurge rejects.
+      var origCanPurge = layer._canPurge;
+      layer._canPurge = function (tile) { return tile === grandchild; };
+      layer._purge(2, true);
+      layer._canPurge = origCanPurge;
+      expect(layer._fallbackTiles[grandchild.toString()]).toBeUndefined();
+      expect(quadFeature.data().length).toBe(1);
+      expect(Object.keys(layer.activeTiles).length).toBe(1);
+
+      destroyMap();
+      restoreWebglRenderer();
+    });
   });
 });

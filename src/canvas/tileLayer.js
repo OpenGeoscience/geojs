@@ -9,7 +9,50 @@ var canvas_tileLayer = function () {
       m_quadFeature,
       m_nextTileId = 0,
       m_tiles = [],
-      m_fallbackQuads = {};
+      m_fallbackQuads = {},
+      m_batching = false,
+      m_batchDirty = false;
+
+  /**
+   * Rebuild the quad feature from the current list of tile quads and redraw.
+   * If a tile batch is in progress, defer this until the batch ends so that
+   * adding or removing many tiles at once only rebuilds the quads once.
+   *
+   * @private
+   */
+  function updateQuads() {
+    if (m_batching) {
+      m_batchDirty = true;
+      return;
+    }
+    m_quadFeature.data(m_tiles);
+    m_quadFeature._update();
+    m_this.draw();
+  }
+
+  /**
+   * Start deferring quad rebuilds until `_endTileBatch` is called.
+   *
+   * @memberof geo.canvas.tileLayer
+   */
+  this._beginTileBatch = function () {
+    m_batching = true;
+  };
+
+  /**
+   * Stop deferring quad rebuilds and perform one if any were deferred.
+   *
+   * @memberof geo.canvas.tileLayer
+   */
+  this._endTileBatch = function () {
+    m_batching = false;
+    if (m_batchDirty) {
+      m_batchDirty = false;
+      if (m_quadFeature) {
+        updateQuads();
+      }
+    }
+  };
 
   /* Add a tile to the list of quads */
   this._drawTile = function (tile) {
@@ -42,9 +85,7 @@ var canvas_tileLayer = function () {
     tile.quadId = quad.id;
     quad.image = tile.image;
     m_tiles.push(quad);
-    m_quadFeature.data(m_tiles);
-    m_quadFeature._update();
-    m_this.draw();
+    updateQuads();
   };
 
   /* Remove the tile feature. */
@@ -56,9 +97,7 @@ var canvas_tileLayer = function () {
           break;
         }
       }
-      m_quadFeature.data(m_tiles);
-      m_quadFeature._update();
-      m_this.draw();
+      updateQuads();
     }
   };
 
@@ -98,9 +137,7 @@ var canvas_tileLayer = function () {
     quad.image = ancestor.image;
     m_fallbackQuads[tile.toString()] = quad.id;
     m_tiles.push(quad);
-    m_quadFeature.data(m_tiles);
-    m_quadFeature._update();
-    m_this.draw();
+    updateQuads();
     return true;
   };
 
@@ -124,9 +161,7 @@ var canvas_tileLayer = function () {
           break;
         }
       }
-      m_quadFeature.data(m_tiles);
-      m_quadFeature._update();
-      m_this.draw();
+      updateQuads();
     }
   };
 
@@ -153,6 +188,8 @@ var canvas_tileLayer = function () {
     m_quadFeature = null;
     m_tiles = [];
     m_fallbackQuads = {};
+    m_batching = false;
+    m_batchDirty = false;
     s_exit.apply(m_this, arguments);
   };
 

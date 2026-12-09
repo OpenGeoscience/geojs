@@ -230,4 +230,62 @@ describe('webgl tileLayer keepLower: "fallback"', function () {
       });
     });
   });
+
+  it('does not double semi-transparent content while zooming out', function (done) {
+    makeSolidImage('rgba(0, 255, 255, 0.5)', function (cyanImg) {
+      myMap = geo.map({
+        node: '#map',
+        gcs: '+proj=longlat +axis=enu',
+        ingcs: '+proj=longlat +axis=esu',
+        unitsPerPixel: 1,
+        center: {x: 128, y: 128},
+        zoom: 2,
+        clampBoundsX: false,
+        clampBoundsY: false,
+        clampZoom: false
+      });
+      var createdTiles = {};
+      var layer = myMap.createLayer('osm', {
+        renderer: 'webgl',
+        keepLower: 'fallback',
+        minLevel: 0,
+        maxLevel: 3,
+        wrapX: false,
+        wrapY: false,
+        topDown: false,
+        nearestPixel: true,
+        tileOffset: function () { return {x: 0, y: 0}; },
+        url: function (x, y, z) { return z + '/' + x + '/' + y; }
+      });
+      layer._getTile = function (index) {
+        var key = index.level + '_' + index.x + '_' + index.y;
+        var t = makeDeferredTile(index);
+        createdTiles[key] = t;
+        return t;
+      };
+      layer.reset();
+
+      // Load the four level-2 tiles in view
+      layer._update();
+      ['2_1_1', '2_1_2', '2_2_1', '2_2_2'].forEach(function (key) {
+        createdTiles[key].resolveTile(cyanImg);
+      });
+      expect(readDisplayPixel(layer, 64, 64)).toEqual([0, 128, 128, 128]);
+
+      // Zoom out; the finer tiles remain until the coarser tile covering
+      // them arrives, at which point they are removed immediately so the
+      // alpha never doubles.
+      myMap.zoom(1);
+      myMap.center({x: 128, y: 128});
+      layer._update();
+      expect(readDisplayPixel(layer, 64, 64)).toEqual([0, 128, 128, 128]);
+      createdTiles['1_0_0'].resolveTile(cyanImg);
+      expect(readDisplayPixel(layer, 64, 64)).toEqual([0, 128, 128, 128]);
+      expect(Object.keys(layer.activeTiles).length).toBe(4);
+      // The other quadrants are still shown by the finer tiles.
+      expect(readDisplayPixel(layer, 192, 192)).toEqual([0, 128, 128, 128]);
+
+      done();
+    });
+  });
 });
