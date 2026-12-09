@@ -1,0 +1,31 @@
+{
+  "title": "Polygon features",
+  "exampleJs": [
+    "main.js"
+  ],
+  "about": {
+    "text": "This example shows how to add polygons to a map."
+  },
+  "variants": [
+    {
+      "title": "Natural Earth 1:10m bathymetry",
+      "query": "color=blue&url=../../data/ne10_polygons.json&opacity=0.2"
+    }
+  ],
+  "tests": [
+    {
+      "description": "polygon feature loads large dataset",
+      "query": "color=blue&url=../../data/ne10_polygons.json&opacity=0.2",
+      "wait": [
+        "polygons.data().length"
+      ],
+      "idle": [
+        "map.onIdle"
+      ],
+      "tests": [
+        "polygons instanceof geo.polygonFeature",
+        "polygons.data().length === 6065"
+      ]
+    }
+  ]
+}
