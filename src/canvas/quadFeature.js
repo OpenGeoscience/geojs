@@ -187,10 +187,13 @@ var canvas_quadFeature = function (arg) {
         if (!quad.crop) {
           context2d.drawImage(src, 0, 0);
         } else {
+          /* crop.top and crop.bottom are measured up from the bottom of the
+           * image (the WebGL texture convention); drawImage wants rows from
+           * the top. */
           const cropx0 = Math.max(0, quad.crop.left || 0),
-              cropy0 = Math.max(0, quad.crop.top || 0),
+              cropy0 = Math.max(0, h - (quad.crop.bottom || h)),
               cropx1 = Math.min(w, quad.crop.right || w),
-              cropy1 = Math.min(h, quad.crop.bottom || h);
+              cropy1 = Math.min(h, h - (quad.crop.top || 0));
           if (w && h && cw > 0 && ch > 0 && cropx1 > cropx0 && cropy1 > cropy0) {
             context2d.drawImage(
               src,
