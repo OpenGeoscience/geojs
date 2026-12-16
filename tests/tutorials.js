@@ -121,4 +121,47 @@ describe('tutorials', function () {
       }, 150000);
     });
   });
+
+  /* Shared editor links store the code in the url; make sure an existing link
+   * still decodes and that the editor encodes the code it runs. */
+  describe('Editor url source', function () {
+    var pako = require('pako');
+    /* The code below as encoded by the editor.  This is a fixed string so that
+     * links made by earlier versions of the editor keep working. */
+    var encoded = 'HczNDYIwGIfxe6f4Bw9AgsVvTAkbeHOCN.CqRNqS0hiRMIVXF3AON3ESg9cnT35piuOFHFfgqvbWoanNFZ47r1DS6fPG9.UUN3LQ1KLAma3U1EaDAIytWCGYaWqDRAAlG89OYbgrzLO1zHYJeoXNSu634zQ8rNUKy4UY4.xvNtSzQzHZsnRMng9TiULb6TDOfw__';
+    var code = [
+      '// Shared editor link test: café ✓',
+      'var map = geo.map({',
+      '  node: "#map",',
+      '  center: {x: -73.76, y: 42.85},',
+      '  zoom: 10',
+      '});',
+      "var layer = map.createLayer('osm');"
+    ].join('\n');
+
+    beforeEach(function (done) {
+      sinon.stub(console, 'warn').callsFake(function () {});
+      $('#map').one('load', function () { window.setTimeout(done, 1); });
+      $('#map').attr('src', '/tutorials/editor/index.html?src=' + encoded);
+    }, 150000);
+    afterEach(function () {
+      console.warn.restore();
+    });
+    it('decodes and encodes the src parameter', function (done) {
+      var tutWindow = $('iframe#map')[0].contentWindow;
+      var editor = tutWindow.jQuery('.codeblock .CodeMirror')[0].CodeMirror;
+      expect(editor.getValue()).toBe(code);
+      /* Running changed code updates the url; decode it the way the editor
+       * does. */
+      var newCode = code + '\n// édité';
+      editor.setValue(newCode);
+      tutWindow.jQuery('.codeblock .codeblock_run').click();
+      var src = new URLSearchParams(tutWindow.location.search).get('src');
+      expect(src).not.toBe(encoded);
+      src = src.replace(/\./g, '/').replace(/-/g, '+').replace(/_/g, '=');
+      src = new Uint8Array(atob(src).split('').map((c) => c.charCodeAt(0)));
+      expect(new TextDecoder().decode(pako.inflate(src, {raw: true}))).toBe(newCode);
+      done();
+    }, 150000);
+  });
 });
