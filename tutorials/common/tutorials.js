@@ -250,7 +250,7 @@ function fill_codeblocks(query) {
          * handling.  The others keep things short. */
         let src = query[key].replace(/(\s|\+)/g, '').replace(/\./g, '/').replace(/-/g, '+').replace(/_/g, '=');
         src = new Uint8Array(atob(src).split('').map((c) => c.charCodeAt(0)));
-        src = pako.inflate(src, {to: 'string', raw: true});
+        src = new TextDecoder().decode(pako.inflate(src, {raw: true}));
         if ($('.CodeMirror', block).length) {
           $('.CodeMirror', block)[0].CodeMirror.setValue(src);
         } else {
@@ -289,7 +289,7 @@ function start_keeper(alwaysKeep) {
         var src = $('.CodeMirror', block).length ? $('.CodeMirror', block)[0].CodeMirror.getValue() : $('textarea', block).val();
         src = src.trim().replace(/ [ ]*\n/g, '\n');
         if (src !== defaultSrc) {
-          let comp = pako.deflate(src, {to: 'string', level: 9, raw: true});
+          let comp = pako.deflate(src, {level: 9, raw: true});
           comp = btoa(String.fromCharCode.apply(null, comp));
           /* instead of using regular base64, convert /, +, and = to ., -, and _
            * so that they don't need to be escaped on the url.  This reduces the
