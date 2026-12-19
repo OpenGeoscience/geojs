@@ -25,7 +25,7 @@ const lineAnnotation = require('./annotation/lineAnnotation');
  * @property {number} [continuousPointCollinearity=1.0deg] The minimum angle
  *   between a series of three points when dragging to not interpret them as
  *   collinear.  Only applies if `continuousPointProximity` is not `false`.
- * @property {number} [continuousCloseProximity=10] The minimum distance in
+ * @property {number|boolean} [continuousCloseProximity=10] The maximum distance in
  *   display coordinates (pixels) to close a polygon or end drawing a line when
  *   dragging to create an annotation.  `false` never closes at the end of a
  *   drag.  `true` is effectively infinite.
