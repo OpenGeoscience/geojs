@@ -1087,6 +1087,29 @@ describe('geo.annotation', function () {
       expect(ann.options('vertices').length).toBe(3);
       expect(ann.state()).toBe(geo.annotation.state.done);
     });
+    it('uses continuousCloseProximity when a polygon drag ends', function () {
+      var map = createMap();
+      var layer = map.createLayer('annotation', {
+        annotations: ['polygon'],
+        continuousPointProximity: 5
+      });
+      function finishDrag(distance, closeProximity) {
+        layer.options('continuousCloseProximity', closeProximity);
+        var ann = geo.annotation.polygonAnnotation({
+          layer: layer,
+          vertices: map.displayToGcs(vertices, null),
+          state: geo.annotation.state.create
+        });
+        var point = {x: vertices[0].x, y: vertices[0].y + distance};
+        return ann.processAction({
+          state: {action: geo.geo_action.annotation_polygon},
+          mouse: {map: point, mapgcs: map.displayToGcs(point, null)},
+          event: geo.event.actionup
+        });
+      }
+      expect(finishDrag(4, 2)).toBe(true);
+      expect(finishDrag(12, 15)).toBe('done');
+    });
     it('crossed polygon', function () {
       var map = createMap();
       var layer = map.createLayer('annotation', {
