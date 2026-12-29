@@ -110,7 +110,8 @@ function regionInside(region, other, epsilon) {
  * @param {object[]} seglist A PolyBool segment list.
  * @param {number} [epsilon] Distance tolerance used when determining if one
  *    region is nested inside another.  Defaults to 0.
- * @returns {geo.polygonList|undefined} A polygon list.
+ * @returns {geo.polygonList} A polygon list.  This is empty if there are no
+ *    regions.
  * @private
  */
 function seglistToPolygonList(seglist, epsilon) {
@@ -176,7 +177,7 @@ function seglistToPolygonList(seglist, epsilon) {
       parents[i] = parents[i].filter((d) => dest[d] === undefined);
     }
   }
-  return polys.length ? polys : [[]];
+  return polys;
 }
 
 /**
@@ -331,10 +332,9 @@ function fromPolygonList(poly, mode, opts) {
     poly = [poly.map((p) => ({outer: p[0], inner: p.slice(1)}))];
   }
   if (!mode.style.endsWith('listlist')) {
-    if (mode.style.endsWith('list')) {
+    poly = poly[0] || [];
+    if (!mode.style.endsWith('list')) {
       poly = poly[0];
-    } else {
-      poly = poly[0][0];
     }
   }
   return poly;
@@ -496,7 +496,9 @@ function generalOperationProcess(op, poly1, poly2, opts) {
     seglist1[0].inverted = false;
     seglist2[0].inverted = false;
     seglist = polygonOperationSeglist(op, Math.max(mode1.epsilon, mode2.epsilon), [seglist1[0], seglist2[0]]);
-  } else if (seglist2[0]) {
+  } else if (op === 'intersect') {
+    seglist = [];
+  } else if (seglist2[0] && op !== 'difference') {
     seglist = seglist2;
   }
   let newpoly = seglistToPolygonList(seglist, Math.max(mode1.epsilon, mode2.epsilon));

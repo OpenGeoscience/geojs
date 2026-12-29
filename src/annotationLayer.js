@@ -1544,15 +1544,15 @@ var annotationLayer = function (arg) {
   /**
    * Replace appropriate annotations with a list of polygons.
    *
-   * @param {geo.polygonList} poly A list of polygons.
+   * @param {geo.polygonList} poly A list of polygons.  If this is empty,
+   *   annotations are still removed based on `opts`.
    * @param {geo.util.polyop.annotationLayerSpec} [opts] This contains
    *   annotationIndices and correspondence used to track annotations.
    * @returns {this}
    */
   this.fromPolygonList = function (poly, opts) {
-    if (!poly || !poly.length) {
-      return m_this;
-    }
+    poly = poly || [];
+    opts = opts || {};
     /* One of 'all', 'exact', 'none'; default is 'exact' */
     const keep = opts.keepAnnotations;
     const keepIds = {};
