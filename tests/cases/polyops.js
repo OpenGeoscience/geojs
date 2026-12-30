@@ -157,6 +157,43 @@ describe('geo.util.polyops', function () {
     });
   });
 
+  describe('empty polygons', function () {
+    const a = [[[[0, 10], [0, 0], [10, 0], [10, 10]]]];
+    const cover = [[[[-2, -2], [12, -2], [12, 12], [-2, 12]]]];
+    const emptyTests = {
+      union: {first: a, second: a},
+      difference: {first: [], second: a},
+      intersect: {first: [], second: []},
+      xor: {first: a, second: a}
+    };
+    Object.entries(emptyTests).forEach(([op, test]) => {
+      it(op + ' with an empty first polygon', function () {
+        expect(geo.util.polyops[op]([], a)).toEqual(test.first);
+      });
+      it(op + ' with an empty second polygon', function () {
+        expect(geo.util.polyops[op](a, [])).toEqual(test.second);
+      });
+      it(op + ' with an empty result as an input', function () {
+        const empty = geo.util.polyops.difference(a, cover);
+        expect(empty).toEqual([]);
+        expect(geo.util.polyops[op](empty, a)).toEqual(test.first);
+        expect(geo.util.polyops[op](a, empty)).toEqual(test.second);
+      });
+    });
+    it('empty results in different styles', function () {
+      const styles = {
+        flat: undefined,
+        'flat-list': [],
+        'flat-listlist': [],
+        'object-listlist-outer': undefined,
+        'object-listlist-outer-list': []
+      };
+      Object.entries(styles).forEach(([style, expected]) => {
+        expect(geo.util.polyops.difference(a, cover, {style: style})).toEqual(expected);
+      });
+    });
+  });
+
   var polygonOps = [{
     op: 'union', len: [[8, 4]]
   }, {

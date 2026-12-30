@@ -151,6 +151,40 @@ describe('geo.annotationLayer', function () {
       layer.cutOperation(rect2);
       expect(layer.annotations().length).toBe(5);
     });
+    it('Test boolean operations with empty results.', function () {
+      const map = createMap();
+      map.gcs('+proj=longlat +axis=esu');
+      map.ingcs('+proj=longlat +axis=esu');
+      const layer = map.createLayer('annotation', {
+        features: ['polygon', 'line', 'point']
+      });
+      const rect = (x0, y0, x1, y1) => geo.annotation.rectangleAnnotation({
+        layer: layer,
+        corners: [{x: x0, y: y0}, {x: x1, y: y0}, {x: x1, y: y1}, {x: x0, y: y1}]});
+      const operate = (op, annot) => geo.util.polyops[op](
+        layer, annot.toPolygonList(), {correspond: {}, keepAnnotations: 'exact', style: layer});
+      const point = geo.annotation.pointAnnotation({layer: layer, position: {x: 1, y: 1}});
+      layer.addAnnotation(point);
+      // there is nothing to subtract from or intersect with
+      operate('difference', rect(0, 0, 10, 10));
+      expect(layer.annotations()).toEqual([point]);
+      operate('intersect', rect(0, 0, 10, 10));
+      expect(layer.annotations()).toEqual([point]);
+      // remove all of a polygon
+      layer.addAnnotation(rect(0, 0, 10, 10));
+      operate('difference', rect(-5, -5, 15, 15));
+      expect(layer.annotations()).toEqual([point]);
+      layer.addAnnotation(rect(0, 0, 10, 10));
+      operate('intersect', rect(20, 20, 30, 30));
+      expect(layer.annotations()).toEqual([point]);
+      // later operations still replace the original
+      layer.addAnnotation(rect(0, 0, 10, 10));
+      operate('union', rect(5, 5, 15, 15));
+      expect(layer.annotations().length).toBe(2);
+      // a cut that misses the polygon only leaves the polygon
+      layer.cutOperation(rect(20, 20, 30, 30));
+      expect(layer.annotations().length).toBe(2);
+    });
   });
   describe('Public utility functions', function () {
     var map, layer,
