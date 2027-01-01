@@ -268,6 +268,9 @@ describe('geo.feature', function () {
       expect(feat.mouseOverOrderHighestIndex(evt)).toBe(undefined);
       expect(evt.over.index).toEqual([2, 3, 4]);
       expect(evt.over.found.length).toBe(3);
+      evt.over.index = [10, 9, 2];
+      feat.mouseOverOrderHighestIndex(evt);
+      expect(evt.over.index).toEqual([2, 9, 10]);
     });
   });
   describe('Check class accessors', function () {
