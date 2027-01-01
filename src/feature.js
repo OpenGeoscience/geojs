@@ -917,7 +917,8 @@ var feature = function (arg) {
    */
   this.mouseOverOrderHighestIndex = function (evt) {
     // sort the found indices.  The last one is the one "on top".
-    evt.over.index.sort();
+    // a plain sort() compares as text and puts 10 before 2
+    evt.over.index.sort((a, b) => a - b);
     // this isn't necessary, but ensures that other event handlers have
     // consistent information
     var data = evt.feature.data();
